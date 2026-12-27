@@ -1,0 +1,42 @@
+<!-- Copyright @2026 Syd Polk. All Rights Reserved -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+
+# TODO
+
+This document tracks work planned for after version 1.0, and work for 1.0 that is not yet in a deliverable. The rest of version 1.0 is planned in `music-player-1.0-plan.md`.
+
+## Version 1.0
+
+- Metadata lookup
+  - **Risk: wrong matches.** The same recording can appear on many releases, so a lookup can return the wrong album, year or art. Results should be shown for approval before they replace any tags.
+  - **Risk: depending on an online service.** Its terms, limits and coverage are outside our control, and a large library may take a long time to look up.
+  - **Risk: privacy.** A lookup tells the service what is in the library.
+
+## Version 2.0 - streaming from personal server
+
+- Streaming server
+  - It will not run on an Apple OS, and will not be written in Swift, to avoid the risk of using Swift on Linux.
+  - **Risk: code written twice.** The apps' Swift code for reading tags and applying smart playlist rules cannot be reused on the server, so the two could disagree. A shared set of test files and expected results would show where they do.
+- Web Player
+- Apple TV app
+  - Support playing from iCloud Drive
+    - **Risk: tvOS may not allow it.** Apple's Technical Q&A QA1935 says iCloud Drive is not available on tvOS, and suggests CloudKit instead. It is an old document, so this needs a test on a real Apple TV. With CloudKit, the Mac or iPhone app would have to upload the music, and it would count against the user's iCloud storage.
+  - **Risk: Apple TV has little room for local files.** tvOS has no Files app to pick music from, and the system can delete what an app stores there when space runs short. A player for files local to the device does not fit it well without a way to stream them, which is why it waits for 2.0.
+
+## Other features that could be added
+
+- Play files or folders without adding them to the library, by adding them to the queue
+  - This enables playing CDs directly. macOS shows an audio CD as a disk of `.aiff` files, so CDs need AIFF playback, below.
+  - **Risk: no library record.** Ratings, playlists and missing-file checks depend on one, so there has to be a clear rule for what can be done with these tracks.
+  - **Risk: remembering the queue.** To bring these files back after quitting, the app has to save permission to reach each file or folder.
+  - **Risk: CD track names.** Audio CDs usually do not carry names in a form the app can read. Naming them would rely on metadata lookup, above.
+  - **Risk: CD drives.** They are slow to start and to jump around, and a disc can be ejected while it plays. This needs testing with a real drive and disc, on the Mac only.
+- Play .AIFF files
+- Show the album artwork in the background somewhere during playback, and cycle through all artwork files for the track
+  - **Risk: finding all the artwork.** A track can have several pictures inside the file, and more as image files in its folder. A folder that holds more than one album makes it unclear which images belong to the track.
+  - **Risk: readable text.** Words and controls over changing pictures need enough contrast on every one of them.
+  - **Risk: motion.** The cycling should respect the system's Reduce Motion setting.
+- Video playback
+- Dolby Atmos
+- Flag possible duplicate tracks and skip them when shuffling
+  - Some kind of interface for noticing/management
