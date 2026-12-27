@@ -6,12 +6,41 @@
 import MusicCore
 import SwiftUI
 
-/// The player's window. It has nothing to play yet, and says so.
+/// The player's window: the file that is open, what it is doing, and the
+/// button that plays and pauses it.
 struct ContentView: View {
+    let player: Player
+    @Binding var isChoosingFile: Bool
+
     var body: some View {
-        Text(PlaybackStatus.noFile.words)
-            .font(.title2)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .frame(minWidth: 360, minHeight: 160)
+        VStack(spacing: 12) {
+            if let fileName = player.fileName {
+                Text(fileName)
+                    .font(.title2)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.center)
+            }
+            Text(player.status.words)
+            Button {
+                Task { await player.togglePlayPause() }
+            } label: {
+                if player.status == .playing {
+                    Label("Pause", systemImage: "pause.fill")
+                } else {
+                    Label("Play", systemImage: "play.fill")
+                }
+            }
+            .controlSize(.large)
+            .disabled(!player.canPlayOrPause)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 360, minHeight: 160)
+        .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.audio]) { result in
+            // Failing here means that no file was chosen.
+            guard let url = try? result.get() else { return }
+            Task { await player.open(url) }
+        }
     }
 }

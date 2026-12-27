@@ -91,7 +91,7 @@ problems=()
 git show-ref --verify --quiet "refs/tags/$TAG" && problems+=("tag $TAG already exists")
 
 echo "$VERSION ($BUILD) -> $TITLE"
-echo "  commit \"Version $TITLE\" to main, tag $TAG, push main and tags to origin"
+echo "  commit \"Version $TITLE.\" to main, tag $TAG, push main and tags to origin"
 
 if (( ${#problems[@]} > 0 )); then
     printf '  cannot: %s\n' "${problems[@]}" >&2
@@ -111,7 +111,7 @@ sed -i '' \
     -e "s/^CURRENT_PROJECT_VERSION = .*/CURRENT_PROJECT_VERSION = $NEW_BUILD/" \
     "$CONFIG"
 git add "$CONFIG"
-git commit --quiet -m "Version $TITLE"
+git commit --quiet -m "Version $TITLE."
 git tag -a "$TAG" -m "My Music Library $TITLE"
 # --follow-tags also takes any release-… tag made on main since the last push.
 git push --quiet --follow-tags origin main

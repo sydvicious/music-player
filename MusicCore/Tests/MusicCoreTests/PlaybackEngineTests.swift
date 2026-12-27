@@ -1,0 +1,101 @@
+//
+// Copyright ©2026 Syd Polk. All Rights Reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+//
+
+import AVFoundation
+import MusicCore
+import Testing
+
+/// What every engine has to do, with real files. They are silent, and made
+/// here, so nothing is heard and no recording is kept in the repository.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct PlaybackEngineTests {
+    private let engine: any PlaybackEngine = AVPlayerEngine()
+
+    /// Apple's encoders make every format the app plays but MP3.
+    enum Format: String, CaseIterable {
+        case wav, aac, appleLossless, flac
+
+        var fileExtension: String {
+            switch self {
+            case .wav: "wav"
+            case .aac, .appleLossless: "m4a"
+            case .flac: "flac"
+            }
+        }
+
+        var formatID: AudioFormatID {
+            switch self {
+            case .wav: kAudioFormatLinearPCM
+            case .aac: kAudioFormatMPEG4AAC
+            case .appleLossless: kAudioFormatAppleLossless
+            case .flac: kAudioFormatFLAC
+            }
+        }
+    }
+
+    @Test(arguments: Format.allCases)
+    func playsToTheEnd(format: Format) async throws {
+        let file = try silence(format)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var events = try await engine.open(file).makeAsyncIterator()
+        await engine.play()
+        #expect(await events.next() == .finished)
+    }
+
+    @Test func playsAgainFromTheStart() async throws {
+        let file = try silence(.wav)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var events = try await engine.open(file).makeAsyncIterator()
+        await engine.play()
+        #expect(await events.next() == .finished)
+        let start = ContinuousClock.now
+        await engine.play()
+        #expect(await events.next() == .finished)
+        #expect(ContinuousClock.now - start > .milliseconds(200), "it did not play the file again")
+    }
+
+    @Test func refusesAFileThatIsNotAudio() async throws {
+        let file = temporaryFile("mp3")
+        try Data("This is not music.".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        await #expect(throws: (any Error).self) { try await engine.open(file) }
+    }
+
+    @Test func refusesAFileThatIsNotThere() async {
+        await #expect(throws: (any Error).self) { try await engine.open(temporaryFile("wav")) }
+    }
+
+    /// Whoever is listening to a file's events is told that there are no more.
+    @Test func endsAFilesEventsWhenAnotherIsOpened() async throws {
+        let file = try silence(.wav)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var events = try await engine.open(file).makeAsyncIterator()
+        _ = try await engine.open(file)
+        #expect(await events.next() == nil)
+    }
+
+    private func temporaryFile(_ fileExtension: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString)
+            .appendingPathExtension(fileExtension)
+    }
+
+    /// A third of a second of silence, in stereo.
+    private func silence(_ format: Format) throws -> URL {
+        let url = temporaryFile(format.fileExtension)
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: format.formatID,
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 2,
+        ])
+        let frames: AVAudioFrameCount = 14_700
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+        buffer.frameLength = frames
+        try file.write(from: buffer)
+        file.close()
+        return url
+    }
+}

@@ -10,6 +10,8 @@ public enum PlaybackStatus: Equatable, Sendable {
     case playing
     case paused
     case couldNotOpen
+    /// It opened, and then something went wrong.
+    case couldNotPlay
 
     public var words: String {
         switch self {
@@ -17,6 +19,7 @@ public enum PlaybackStatus: Equatable, Sendable {
         case .playing: "Playing"
         case .paused: "Paused"
         case .couldNotOpen: "Could not open the file"
+        case .couldNotPlay: "Could not play the file"
         }
     }
 }
