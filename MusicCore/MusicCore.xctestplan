@@ -1,0 +1,21 @@
+{
+  "configurations" : [
+    {
+      "id" : "5A819081-8718-414A-BA40-0591B5ECE775",
+      "name" : "Test Scheme Action",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {},
+  "testTargets" : [
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:MusicCore",
+        "identifier" : "MusicCoreTests",
+        "name" : "MusicCoreTests"
+      }
+    }
+  ],
+  "version" : 1
+}

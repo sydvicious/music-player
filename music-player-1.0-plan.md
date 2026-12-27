@@ -49,6 +49,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 - **Mac app first, with iOS-ready code.** The Mac gets to daily use soonest, and building and testing the shared code for iOS from the start shows up anything that does not work there.
 - **Apple TV waits for 2.0, with no tvOS work before then.** Apple TV needs streaming to reach the music, and that is in 2.0.
 - **macOS 27.0 and iOS 27.0 or later, with no support for any 26 system.** A new app has no users on older systems, so there is no 26 to test and no fallbacks to write.
+- **Apple silicon only, with no support for Intel Macs.** There is one Mac version to build, test and release.
 - **BSD 3-Clause license.** It matches MarkdownPreviewApp, Adventurers and Photos-Go-Round.
 - **Swift 6 language mode and complete strict concurrency everywhere, with Main Actor by default in the app but not in the shared code.** The interface stays simple, and shared playback and tag code is not tied to the main thread.
 - **Two playback engines, `AVPlayer` and `AVAudioEngine`, starting with `AVPlayer`.** Both stay in the app for a long time, until Syd is forced to choose. Some file formats, playback scenarios or platforms may work better in one than the other, and the player should account for that.

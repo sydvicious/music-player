@@ -1,0 +1,35 @@
+{
+  "configurations" : [
+    {
+      "id" : "E719B5BE-21EA-4D3D-ABEE-E9E8299E43F1",
+      "name" : "Test Scheme Action",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:MyMusicLibrary.xcodeproj",
+      "identifier" : "621781F430E18F920094C4E9",
+      "name" : "MyMusicLibrary"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:MyMusicLibrary.xcodeproj",
+        "identifier" : "6218A92830E18F9200D1B7EE",
+        "name" : "MyMusicLibraryTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:MusicCore",
+        "identifier" : "MusicCoreTests",
+        "name" : "MusicCoreTests"
+      }
+    }
+  ],
+  "version" : 1
+}
