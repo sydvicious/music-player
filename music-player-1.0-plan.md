@@ -15,7 +15,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Release machinery: version config, changelog, bump, release test and release scripts, `Release DMG` target.
   - License file, and a copyright and license header on each source file.
   - Open a file; play and pause it with `AVPlayer`, behind an interface that a second engine can also fit.
-  - A small player window: file name, play/pause button, elapsed and total time, and a position slider.
+  - A small player window: file name, play/pause button, elapsed and total time, and a position slider. The music follows the slider as it is dragged.
   - Open files from the File menu, or by dragging them onto the window. A file starts playing as soon as it opens. For now, the file chooser also opens when the app launches.
   - Say in words whether the file is playing, paused or could not be opened.
   - Shared code built and tested for iOS as well as the Mac.

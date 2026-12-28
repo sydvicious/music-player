@@ -40,7 +40,7 @@ struct PlaybackEngineTests {
     func playsToTheEnd(format: Format) async throws {
         let file = try silence(format)
         defer { try? FileManager.default.removeItem(at: file) }
-        var events = try await engine.open(file).makeAsyncIterator()
+        var events = try await engine.open(file).events.makeAsyncIterator()
         await engine.play()
         #expect(await events.next() == .finished)
     }
@@ -48,13 +48,57 @@ struct PlaybackEngineTests {
     @Test func playsAgainFromTheStart() async throws {
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
-        var events = try await engine.open(file).makeAsyncIterator()
+        var events = try await engine.open(file).events.makeAsyncIterator()
         await engine.play()
         #expect(await events.next() == .finished)
         let start = ContinuousClock.now
+        await engine.seek(to: 0)
         await engine.play()
         #expect(await events.next() == .finished)
         #expect(ContinuousClock.now - start > .milliseconds(200), "it did not play the file again")
+    }
+
+    @Test(arguments: Format.allCases)
+    func knowsHowLongAFileIs(format: Format) async throws {
+        let file = try silence(format)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let duration = try await engine.open(file).duration
+        #expect(abs(duration - 1.0 / 3) < 0.06, "it says \(duration) seconds")
+    }
+
+    @Test(arguments: Format.allCases)
+    func goesWhereItIsTold(format: Format) async throws {
+        let file = try silence(format)
+        defer { try? FileManager.default.removeItem(at: file) }
+        _ = try await engine.open(file)
+        #expect(await engine.position() == 0)
+        await engine.seek(to: 0.2)
+        #expect(abs(await engine.position() - 0.2) < 0.01)
+        await engine.seek(to: 0.1)
+        #expect(abs(await engine.position() - 0.1) < 0.01)
+    }
+
+    @Test func movesAsItPlays() async throws {
+        let file = try silence(.wav)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var events = try await engine.open(file).events.makeAsyncIterator()
+        await engine.play()
+        #expect(await events.next() == .finished)
+        #expect(await engine.position() > 0.3)
+    }
+
+    /// As when the slider is dragged to the end and back.
+    @Test func playsOnAfterGoingToTheEndAndBack() async throws {
+        let file = try silence(.wav)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let opened = try await engine.open(file)
+        var events = opened.events.makeAsyncIterator()
+        await engine.play()
+        await engine.seek(to: opened.duration)
+        #expect(await events.next() == .finished)
+        await engine.seek(to: 0.1)
+        await engine.play()
+        #expect(await events.next() == .finished)
     }
 
     @Test func refusesAFileThatIsNotAudio() async throws {
@@ -72,7 +116,7 @@ struct PlaybackEngineTests {
     @Test func endsAFilesEventsWhenAnotherIsOpened() async throws {
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
-        var events = try await engine.open(file).makeAsyncIterator()
+        var events = try await engine.open(file).events.makeAsyncIterator()
         _ = try await engine.open(file)
         #expect(await events.next() == nil)
     }

@@ -21,39 +21,50 @@ public final class AVPlayerEngine: PlaybackEngine {
 
     public init() {}
 
-    public func open(_ url: URL) async throws -> AsyncStream<PlaybackEvent> {
+    public func open(_ url: URL) async throws -> PlayableFile {
         opens += 1
         let thisOpen = opens
-        let asset = AVURLAsset(url: url)
-        let result: Result<Bool, any Error>
+        // Without this, the duration of some MP3s is only a guess.
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let result: Result<TimeInterval?, any Error>
         do {
             let isPlayable = try await asset.load(.isPlayable)
             let audio = try await asset.loadTracks(withMediaType: .audio)
-            result = .success(isPlayable && !audio.isEmpty)
+            let duration = try await asset.load(.duration)
+            result = .success(isPlayable && !audio.isEmpty
+                ? (duration.isNumeric ? duration.seconds : 0)
+                : nil)
         } catch {
             result = .failure(error)
         }
         guard thisOpen == opens else { throw CancellationError() }
 
         close()
-        guard try result.get() else { throw Problem.notPlayableAudio }
+        guard let duration = try result.get() else { throw Problem.notPlayableAudio }
         let (events, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
         let file = OpenFile(item: AVPlayerItem(asset: asset), events: continuation)
         current = file
         player.replaceCurrentItem(with: file.item)
-        return events
+        return PlayableFile(duration: duration, events: events)
     }
 
     public func play() async {
-        guard let item = current?.item else { return }
-        if item.currentTime() >= item.duration {
-            await player.seek(to: .zero)
-        }
+        guard current != nil else { return }
         player.play()
     }
 
     public func pause() async {
         player.pause()
+    }
+
+    public func position() async -> TimeInterval {
+        let time = player.currentTime()
+        return time.isNumeric ? time.seconds : 0
+    }
+
+    public func seek(to position: TimeInterval) async {
+        let time = CMTime(seconds: position, preferredTimescale: 90_000)
+        _ = await current?.item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func close() {

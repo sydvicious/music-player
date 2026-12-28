@@ -6,8 +6,8 @@
 import MusicCore
 import SwiftUI
 
-/// The player's window: the file that is open, what it is doing, and the
-/// button that plays and pauses it.
+/// The player's window: the file that is open, what it is doing, where it is
+/// in the file, and the button that plays and pauses it.
 struct ContentView: View {
     let player: Player
     @Binding var isChoosingFile: Bool
@@ -22,6 +22,27 @@ struct ContentView: View {
                     .multilineTextAlignment(.center)
             }
             Text(player.status.words)
+            HStack {
+                Text(clockTime(player.position))
+                    .accessibilityLabel("Elapsed time")
+                    .accessibilityValue(clockTime(player.position))
+                Slider(
+                    value: Binding { player.position } set: { player.seek(to: $0) },
+                    // A slider needs somewhere to go, even with no file.
+                    in: 0...max(player.duration, 1)
+                ) {
+                    Text("Position")
+                } onEditingChanged: { isDragging in
+                    if isDragging { player.beginDragging() } else { player.endDragging() }
+                }
+                .labelsHidden()
+                .accessibilityValue(clockTime(player.position))
+                Text(clockTime(player.duration))
+                    .accessibilityLabel("Total time")
+                    .accessibilityValue(clockTime(player.duration))
+            }
+            .monospacedDigit()
+            .disabled(!player.canSeek)
             Button {
                 Task { await player.togglePlayPause() }
             } label: {

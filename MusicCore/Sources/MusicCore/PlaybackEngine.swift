@@ -16,15 +16,34 @@ public protocol PlaybackEngine: Sendable {
     /// another file is opened before this one is ready, the later one wins,
     /// and this throws a `CancellationError`.
     ///
-    /// - Returns: What happens to the file from here on. It ends when another
-    ///   file takes this one's place.
-    func open(_ url: URL) async throws -> AsyncStream<PlaybackEvent>
+    func open(_ url: URL) async throws -> PlayableFile
 
-    /// Plays the open file from where it is, or from its start if it has
-    /// played to the end.
+    /// Plays the open file from where it is. Does nothing if it is playing.
     func play() async
 
     func pause() async
+
+    /// Where it is in the open file, in seconds from its start.
+    func position() async -> TimeInterval
+
+    /// Goes to a place in the open file, in seconds from its start, and returns
+    /// once it is there. A file that is playing goes on playing, unless it has
+    /// reached its end.
+    func seek(to position: TimeInterval) async
+}
+
+/// A file that an engine has opened.
+public struct PlayableFile: Sendable {
+    /// In seconds, or 0 if it is not known.
+    public let duration: TimeInterval
+    /// What happens to the file from here on. It ends when another file takes
+    /// this one's place.
+    public let events: AsyncStream<PlaybackEvent>
+
+    public init(duration: TimeInterval, events: AsyncStream<PlaybackEvent>) {
+        self.duration = duration
+        self.events = events
+    }
 }
 
 /// Something that happens to a file by itself, rather than because the engine

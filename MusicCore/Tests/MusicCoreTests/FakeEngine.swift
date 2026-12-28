@@ -15,14 +15,23 @@ final class FakeEngine: PlaybackEngine {
     var refuses: Set<String> = []
     /// The names of files it does not finish opening until `finishOpening`.
     var holds: Set<String> = []
+    /// Does not finish seeking until `finishSeeking`.
+    var holdsSeeks = false
+    /// How long every file is, in seconds.
+    var duration: TimeInterval = 100
+    /// Where it is in the file, in seconds.
+    var time: TimeInterval = 0
 
     private(set) var openFile: String?
     private(set) var isPlaying = false
+    /// Everywhere it was told to go, in order.
+    private(set) var seeks: [TimeInterval] = []
 
     private var held: [String: CheckedContinuation<Void, Never>] = [:]
+    private var heldSeek: CheckedContinuation<Void, Never>?
     private var events: AsyncStream<PlaybackEvent>.Continuation?
 
-    func open(_ url: URL) async throws -> AsyncStream<PlaybackEvent> {
+    func open(_ url: URL) async throws -> PlayableFile {
         let name = url.lastPathComponent
         if holds.contains(name) {
             await withCheckedContinuation { held[name] = $0 }
@@ -34,13 +43,37 @@ final class FakeEngine: PlaybackEngine {
             throw CannotOpen()
         }
         openFile = name
+        time = 0
         let (stream, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
         events = continuation
-        return stream
+        return PlayableFile(duration: duration, events: stream)
     }
 
     func play() async { isPlaying = true }
     func pause() async { isPlaying = false }
+    func position() async -> TimeInterval { time }
+
+    func seek(to position: TimeInterval) async {
+        seeks.append(position)
+        if holdsSeeks {
+            await withCheckedContinuation { heldSeek = $0 }
+        }
+        time = position
+    }
+
+    var isHoldingSeek: Bool { heldSeek != nil }
+
+    func finishSeeking() {
+        heldSeek?.resume()
+        heldSeek = nil
+    }
+
+    /// Plays to the end, and stops there by itself.
+    func reachEnd() {
+        time = duration
+        isPlaying = false
+        send(.finished)
+    }
 
     func isHolding(_ name: String) -> Bool { held[name] != nil }
     func finishOpening(_ name: String) { held.removeValue(forKey: name)?.resume() }
