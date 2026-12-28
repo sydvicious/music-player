@@ -10,5 +10,5 @@
 // upload within a marketing version, and a release takes more than one upload
 // whenever a build is rejected or replaced. Tying the two together meant burning a
 // marketing version on each retry. Bump this on every upload; it never resets.
-MARKETING_VERSION = 0.1
-CURRENT_PROJECT_VERSION = 1
+MARKETING_VERSION = 0.2
+CURRENT_PROJECT_VERSION = 2
