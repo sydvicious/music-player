@@ -11,14 +11,6 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 
 # Phases
 
-- *1. Skeleton* — A Mac app that opens one music file and plays it, in a repo that can already version and release.
-  - Release machinery: version config, changelog, bump, release test and release scripts, `Release DMG` target.
-  - License file, and a copyright and license header on each source file.
-  - Open a file; play and pause it with `AVPlayer`, behind an interface that a second engine can also fit.
-  - A small player window: file name, play/pause button, elapsed and total time, and a position slider. The music follows the slider as it is dragged.
-  - Open files from the File menu, or by dragging them onto the window. If several are dropped, the first one that can be opened plays, and the rest are ignored. A file starts playing as soon as it opens. For now, the file chooser also opens when the app launches.
-  - Say in words whether the file is playing or paused. An error in opening or playing a file is shown in a modal alert. After an error in opening, the file that was in the player stays; after an error in playing, the window says "No file playing". For now, the file chooser opens after the alert if the file in the player is paused or there is none; if one is playing, it just keeps playing.
-  - Shared code built and tested for iOS as well as the Mac.
 - *2. Folder* — Choose a folder, see its tracks, and play any of them.
   - The folder is the first file system source, one of the kinds of source that the library is made of.
   - Read existing tags: artist, album artist, title, album and so on.
@@ -77,7 +69,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 # Background
 
 - The features come from `Initial Sketch.md`, and the design of the library from `Music Library Notes.md`.
-- The repo holds only a README and the sketch.
+- Version 0.1 is released. It is a Mac app that plays one file at a time, with `AVPlayer`.
 - The release machinery is adapted from `MarkdownPreviewApp`.
 
 # Detailed discussions
@@ -96,19 +88,9 @@ Risks:
 
 - **Two engines to keep equal.** Every playback feature has to be built and tested on both, for each format and platform. One set of tests, run against either engine, keeps their behavior the same.
 - **Changing engines in the middle of a queue.** If neighboring tracks use different engines, there may be a gap or a change in volume between them, and AirPlay may have to reconnect. This has to be measured.
-- **iOS problems that only an app shows.** Building and testing the shared code for iOS does not exercise file access or background audio. Those wait for a real iOS app, and the longer that takes, the later a design that does not suit iOS is found.
-
-## 1. Skeleton
-
-The smallest thing worth calling a music player. Opening a file exercises the sandbox, playback and the release pipeline with very little code.
-
-The window stays small because the track list in deliverable 2 will change it.
-
-Risks:
-
 - **An interface shaped by one engine.** `AVPlayer` handles files, queues and AirPlay with little code. `AVAudioEngine` gives precise control over joins between tracks, but needs more code, and its AirPlay 2 behavior has to be checked. An interface designed only around `AVPlayer` may not fit `AVAudioEngine`, so it has to describe what the player does, not how `AVPlayer` does it.
 - **Audio callbacks on other threads.** Apple's audio frameworks can call back off the main thread, and handling that wrongly under Swift 6 can crash the app. Callbacks need tests that exercise them.
-- **Release scripts are adapted, not shared.** The reference tests more platforms and architectures than this app may need at first, so its list of runs has to be cut to the Mac app, and the shared code on iOS.
+- **iOS problems that only an app shows.** Building and testing the shared code for iOS does not exercise file access or background audio. Those wait for a real iOS app, and the longer that takes, the later a design that does not suit iOS is found.
 
 ## 2. Folder
 
