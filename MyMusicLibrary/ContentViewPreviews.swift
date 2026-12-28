@@ -33,7 +33,7 @@ struct PlayerPreview: View {
     }
 
     var body: some View {
-        ContentView(list: list, open: {}, columns: $columns)
+        ContentView(list: list, open: {}, nowPlayingRequests: 0, columns: $columns)
             .task {
                 guard state != .noFile else { return }
                 await list.add([

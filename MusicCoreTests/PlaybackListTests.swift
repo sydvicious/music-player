@@ -42,6 +42,15 @@ struct PlaybackListTests {
     /// The names of the tracks in the library itself.
     private func saved() async throws -> [String] { try await library.tracks().map(\.name) }
 
+    /// The list scrolls to a new track unless something else is selected. The
+    /// tracks are 1, which was playing, and 2, which is now.
+    @Test(arguments: [
+        ([], true), ([1], true), ([2], true), ([3], false), ([1, 2], false), ([1, 3], false),
+    ] as [(Set<Library.Track.ID>, Bool)])
+    func followsTheTrackUnlessSomethingElseIsSelected(selection: Set<Library.Track.ID>, follows: Bool) {
+        #expect(PlaybackList.follows(from: 1, to: 2, selection: selection) == follows)
+    }
+
     @Test func startsEmpty() async {
         #expect(!list.isLoaded)
         await list.load()

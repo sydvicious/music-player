@@ -41,6 +41,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Search from the keyboard as in MarkdownPreview, but simpler, since there is only one field: Command-F goes to the field, and Escape clears it and leaves it. Command-G goes to the next match and Shift-Command-G to the previous one, wrapping around at the bottom and the top.
   - Share the search text with other apps, through the system's find pasteboard.
 - *3. Queue* — A queue with a real interface and a design of its own, and the standard controls.
+  - A playback panel across the top of the Mac app, as iTunes used to have. On iOS, it will be at the bottom.
   - Track begin, next track, previous track, speed up/down.
   - Volume control.
   - Standard keyboard commands, following Music.app: Space to play or pause, Command-Right and Command-Left for next and previous, Command-Up and Command-Down for volume.

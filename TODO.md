@@ -57,5 +57,7 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
   - **Risk: motion.** The cycling should respect the system's Reduce Motion setting.
 - Video playback
 - Dolby Atmos
+- If there are multiple versions of the same track in different formats, play the best version available, no matter which one is selected
+  - This probably should be an app preference.
 - Flag possible duplicate tracks and skip them when shuffling
   - Some kind of interface for noticing/management

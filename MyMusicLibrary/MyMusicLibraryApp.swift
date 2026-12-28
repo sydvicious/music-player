@@ -13,12 +13,14 @@ struct MyMusicLibraryApp: App {
         library: Library(file: libraryFile)
     )
     @State private var isChoosing = false
+    /// How many times the track that is playing has been asked for.
+    @State private var nowPlayingRequests = 0
     @AppStorage("columns") private var columns: TableColumnCustomization<Library.Track>
 
     var body: some Scene {
         // One window, not a WindowGroup: there is one player.
         Window("My Music Library", id: "player") {
-            ContentView(list: list, open: open, columns: $columns)
+            ContentView(list: list, open: open, nowPlayingRequests: nowPlayingRequests, columns: $columns)
         }
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -28,6 +30,10 @@ struct MyMusicLibraryApp: App {
             }
             // In the View menu.
             CommandGroup(before: .toolbar) {
+                Button("Now Playing") { nowPlayingRequests += 1 }
+                    .keyboardShortcut("l")
+                    .disabled(list.currentID == nil)
+                Divider()
                 Menu("Columns") {
                     // There is always a title.
                     ForEach(TrackColumn.allCases.filter { $0 != .title }, id: \.self) { column in

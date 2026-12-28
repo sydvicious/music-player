@@ -131,6 +131,14 @@ public final class PlaybackList {
         }
     }
 
+    /// Whether the list should go to a track that has just started. It should not if
+    /// the user has selected anything but that track, or the one before it.
+    public static func follows(
+        from last: Library.Track.ID?, to new: Library.Track.ID, selection: Set<Library.Track.ID>
+    ) -> Bool {
+        selection.isEmpty || selection == [new] || selection == last.map { [$0] }
+    }
+
     /// Plays a track, or the first one after it that can be opened. If there is
     /// none, what was playing carries on.
     public func play(_ id: Library.Track.ID) async {
