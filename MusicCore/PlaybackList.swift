@@ -24,9 +24,13 @@ public final class PlaybackList {
     public var sorting: TrackComparator? {
         didSet { if sorting != oldValue { arrange(isNewOrder: true) } }
     }
-    /// Changes when a large list has been put in a new order. A table should then
-    /// start afresh: SwiftUI's takes over 5 seconds to move 43,000 rows, and a
-    /// seventh of a second to show them anew.
+    /// Changes when a table should start afresh.
+    ///
+    /// One reason is that a large list has been put in a new order: SwiftUI's table
+    /// takes over 5 seconds to move 43,000 rows, and a seventh of a second to show
+    /// them anew. The other is that an empty list has been filled: with 1,000 rows or
+    /// more, SwiftUI's table then makes AppKit warn of a reentrant operation, which it
+    /// says will become an assert.
     public private(set) var arrangement = 0
     /// Tags that have been read since the tracks were last arranged. They are
     /// apart from the tracks so that showing them does not touch the whole list.
@@ -170,10 +174,12 @@ public final class PlaybackList {
 
     /// - Parameter isNewOrder: True if most tracks may change places.
     private func arrange(isNewOrder: Bool = false) {
+        let wasEmpty = tracks.isEmpty
         let arranged = added.inFolderOrder()
         tracks = sorting.map { arranged.sorted(by: $0) } ?? arranged
         newTags = [:]
-        if isNewOrder, tracks.count > 2_000 { arrangement += 1 }
+        let isFilled = wasEmpty && !tracks.isEmpty
+        if isFilled || (isNewOrder && tracks.count > 2_000) { arrangement += 1 }
         prepareNext()
     }
 

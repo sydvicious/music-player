@@ -68,6 +68,16 @@ struct PlaybackListTests {
         #expect(list.canPlayOrPause)
     }
 
+    @Test func startsAFreshTableOnlyWhenAnEmptyListFills() async {
+        let empty = list.arrangement
+        await add("A")
+        let filled = list.arrangement
+        #expect(filled != empty)
+        await add("B")
+        #expect(names == ["A.mp3", "B.mp3"])
+        #expect(list.arrangement == filled)
+    }
+
     @Test func saysWhenTheLibraryCannotBeRead() async throws {
         let list = PlaybackList(player: player, library: Library(file: folder["A.mp3/Library.sqlite"]))
         await list.load()

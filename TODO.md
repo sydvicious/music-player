@@ -21,6 +21,12 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
 
 - A context menu for missing files and unplayable ones. One of its items removes the file from the library.
 
+- Cloud providers: download files just to read their metadata only where we know we can remove the downloads afterwards
+  - Right now, that is iCloud.
+  - For the others, for now, just download the file for playback, and then fill in the metadata.
+  - Offer a download option, though.
+  - If there is an SDK we can use, for Dropbox for instance, maybe add that later.
+
 ## Version 2.0 - streaming from personal server
 
 - Streaming server
