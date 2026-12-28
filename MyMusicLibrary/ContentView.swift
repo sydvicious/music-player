@@ -6,12 +6,14 @@
 import MusicCore
 import SwiftUI
 
-/// The player's window: the controls, and under them the tracks to be played.
+/// The player's window: the controls, and under them the library's tracks.
 struct ContentView: View {
     let list: PlaybackList
-    /// Asks for files and folders to add to the list.
+    /// Asks for files and folders to add to the library.
     let open: () -> Void
-    @State private var selection: Set<PlaybackList.Track.ID> = []
+    @State private var selection: Set<Library.Track.ID> = []
+    /// The tracks to remove, if the user says so.
+    @State private var removing: Set<Library.Track.ID> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,8 +22,9 @@ struct ContentView: View {
             tracks
         }
         .frame(minWidth: 360, minHeight: 320)
-        .onAppear {
-            if list.tracks.isEmpty { open() }
+        .task {
+            await list.load()
+            openIfEmpty()
         }
         .dropDestination(for: URL.self) { urls, _ in
             // A link dragged from a web page is a URL too.
@@ -35,13 +38,18 @@ struct ContentView: View {
             isPresented: Binding { list.problem != nil } set: { isPresented in
                 guard !isPresented else { return }
                 list.dismissProblem()
-                if list.tracks.isEmpty { open() }
+                openIfEmpty()
             }
         ) {
             Button("OK") {}
         } message: {
-            Text(list.problem?.reason ?? "")
+            if let reason = list.problem?.reason, !reason.isEmpty { Text(reason) }
         }
+    }
+
+    /// Not if the library could not be read, since it may not be empty.
+    private func openIfEmpty() {
+        if list.isLoaded, list.tracks.isEmpty { open() }
     }
 
     private var tracks: some View {
@@ -53,14 +61,31 @@ struct ContentView: View {
             .width(60)
             TableColumn("Name", value: \.name)
         }
-        .contextMenu(forSelectionType: PlaybackList.Track.ID.self) { ids in
+        .contextMenu(forSelectionType: Library.Track.ID.self) { ids in
             if ids.count == 1, let id = ids.first {
                 Button("Play") { Task { await list.play(id) } }
+            }
+            if !ids.isEmpty {
+                Button("Remove from Library…") { removing = ids }
             }
         } primaryAction: { ids in
             // A double-click, or Return.
             guard let id = list.tracks.first(where: { ids.contains($0.id) })?.id else { return }
             Task { await list.play(id) }
+        }
+        .onDeleteCommand { removing = selection }
+        .alert(
+            removing.count == 1
+                ? "Remove “\(list.tracks.first { removing.contains($0.id) }?.name ?? "")” from the library?"
+                : "Remove \(removing.count) tracks from the library?",
+            isPresented: Binding { !removing.isEmpty } set: { if !$0 { removing = [] } }
+        ) {
+            Button("Remove", role: .destructive) { [removing] in
+                Task { await list.remove(removing) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(removing.count == 1 ? "Its file stays where it is." : "Their files stay where they are.")
         }
     }
 }

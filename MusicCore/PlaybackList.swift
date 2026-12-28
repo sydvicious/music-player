@@ -6,66 +6,98 @@
 import Foundation
 import Observation
 
-/// The tracks that are to be played, in order, and the player that plays them.
+/// The library's tracks, as a window shows them, and the player that plays them
+/// in order. Playback goes on past a track that cannot be played, and stops
+/// after the last one.
 ///
-/// Until there is a library, a track comes off the list once it has played to
-/// its end, and after the last track playback goes back to the top. A track that
-/// cannot be opened or played comes off the list when that is found out.
+/// A track that turns out not to be playable is removed from the library. One
+/// whose file cannot be found is not, since its drive may only be disconnected.
 @MainActor
 @Observable
 public final class PlaybackList {
-    public struct Track: Identifiable, Equatable, Sendable {
-        public let id = UUID()
-        public let url: URL
-        public var name: String { url.lastPathComponent }
-    }
-
-    public private(set) var tracks: [Track] = []
+    public private(set) var tracks: [Library.Track] = []
+    /// False until the library has been read.
+    public private(set) var isLoaded = false
     public let player: Player
 
     /// The track that the player has open.
-    public var currentID: Track.ID? { player.fileName == nil ? nil : openID }
+    public var currentID: Library.Track.ID? { player.fileName == nil ? nil : openID }
     public var problem: PlaybackProblem? { ownProblem ?? player.problem }
     public var canPlayOrPause: Bool { player.canPlayOrPause || !tracks.isEmpty }
 
-    private var openID: Track.ID?
+    @ObservationIgnored private let library: Library
+    private var openID: Library.Track.ID?
     private var ownProblem: PlaybackProblem?
-    /// Permission to read what the user chose, kept while there are tracks.
-    @ObservationIgnored private var access: [FileAccess] = []
-    @ObservationIgnored private var starts = 0
+    /// The track being got ready to follow the open one, or ready already.
+    @ObservationIgnored private var next: (id: Library.Track.ID, preparing: Task<Void, Never>)?
 
-    public init(player: Player) {
+    public init(player: Player, library: Library) {
         self.player = player
-        player.whenFinished = { [weak self] in await self?.trackFinished() }
-        player.whenFailed = { [weak self] in
-            guard let self, let openID else { return }
-            remove(openID)
+        self.library = library
+        player.whenFinished = { [weak self] in await self?.playNext() }
+        player.whenWentOn = { [weak self] in
+            guard let self else { return }
+            openID = next?.id
+            prepareNext()
+        }
+        player.whenFailed = { [weak self] url in
+            guard let self, let openID else { return {} }
+            self.openID = nil
+            next = nil
+            let following = tracks.drop { $0.id != openID }.dropFirst()
+            Task { await self.removeUnlessMissing([(openID, url)]) }
+            return { await self.playFirst(of: Array(following), afterProblem: true) }
         }
     }
 
-    /// Adds the music in these files and folders to the end of the list.
+    /// Reads the library, and does not play it.
+    public func load() async {
+        await useLibrary {
+            tracks = try await library.tracks()
+            isLoaded = true
+        }
+    }
+
+    /// Adds the music in these files and folders to the end of the library, and
+    /// starts playing if it was empty.
     public func add(_ urls: [URL], includingSubfolders: Bool) async {
         let access = urls.map(FileAccess.init)
-        let files = await musicFiles(in: urls, includingSubfolders: includingSubfolders)
-        guard !files.isEmpty else {
+        await add(await findMusic(in: urls, includingSubfolders: includingSubfolders))
+        // The library has its own by now.
+        withExtendedLifetime(access) {}
+    }
+
+    public func add(_ sources: [MusicSource]) async {
+        guard !sources.isEmpty else {
             ownProblem = .noMusicFound
             return
         }
-        self.access += access
-        await append(files)
+        await useLibrary {
+            let added = try await library.add(sources)
+            let wasEmpty = tracks.isEmpty
+            tracks += added
+            if wasEmpty { await playFirst(of: tracks) } else { prepareNext() }
+        }
     }
 
-    /// Adds files to the end of the list, and starts playing if it was empty.
-    public func append(_ files: [URL]) async {
-        let wasEmpty = tracks.isEmpty
-        tracks += files.map(Track.init)
-        if wasEmpty { await playFirst(of: tracks) }
+    /// Takes tracks out of the library, and leaves their files alone.
+    public func remove(_ ids: Set<Library.Track.ID>) async {
+        await useLibrary {
+            try await library.remove(ids)
+            tracks.removeAll { ids.contains($0.id) }
+            if let openID, ids.contains(openID) {
+                self.openID = nil
+                await player.close()
+            }
+            prepareNext()
+        }
     }
 
-    /// Plays one track, and no other in its place if it cannot be opened.
-    public func play(_ id: Track.ID) async {
-        guard let track = tracks.first(where: { $0.id == id }) else { return }
-        await playFirst(of: [track])
+    /// Plays a track, or the first one after it that can be opened. If there is
+    /// none, what was playing carries on.
+    public func play(_ id: Library.Track.ID) async {
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        await playFirst(of: Array(tracks[index...]))
     }
 
     /// Pauses or plays. With nothing open, it plays from the top.
@@ -82,33 +114,58 @@ public final class PlaybackList {
         player.dismissProblem()
     }
 
-    /// Plays the first of these tracks that can be opened.
-    private func playFirst(of candidates: [Track]) async {
-        starts += 1
+    private func playNext() async {
+        guard let index = tracks.firstIndex(where: { $0.id == openID }) else { return }
+        await playFirst(of: Array(tracks[(index + 1)...]))
+    }
+
+    /// Plays the first of these tracks that can be opened. There is one alert,
+    /// for the first that cannot be, and none if there has just been a problem.
+    private func playFirst(of candidates: [Library.Track], afterProblem: Bool = false) async {
+        var refused: [(Library.Track.ID, URL)] = []
         await player.open(
-            candidates.map(\.url),
-            refused: { remove(candidates[$0].id) },
+            candidates.map { [library] track in
+                Player.Candidate(name: track.name) { try await library.url(of: track.id) }
+            },
+            afterProblem: afterProblem,
+            refused: { refused.append((candidates[$0].id, $1)) },
             opened: { openID = candidates[$0].id }
         )
+        prepareNext()
+        await removeUnlessMissing(refused)
     }
 
-    private func remove(_ id: Track.ID) {
-        tracks.removeAll { $0.id == id }
-        if id == openID { openID = nil }
-        if tracks.isEmpty { access = [] }
-    }
-
-    private func trackFinished() async {
-        guard let openID, let index = tracks.firstIndex(where: { $0.id == openID }) else { return }
-        remove(openID)
-        if tracks.isEmpty {
-            await player.close()
+    /// Downloads and loads the track after the open one, for the engine to go
+    /// straight on to. If that does not work,
+    /// nothing is said until it is time to play it.
+    private func prepareNext() {
+        let following = tracks.drop { $0.id != openID }.dropFirst().first
+        guard following?.id != next?.id else { return }
+        next?.preparing.cancel()
+        guard let following else {
+            next = nil
+            Task { [player] in await player.prepare(nil) }
             return
         }
-        let thisStart = starts + 1
-        await playFirst(of: Array(tracks[index...] + tracks[..<index]))
-        // None of them could be opened, and nothing else has been chosen since,
-        // so the player still has the track that finished.
-        if self.openID == nil, thisStart == starts { await player.close() }
+        next = (following.id, Task { [library, player] in
+            await player.prepare(nil)
+            guard let url = try? await library.url(of: following.id), !Task.isCancelled else { return }
+            await player.prepare(url, named: following.name)
+        })
+    }
+
+    /// Removes tracks that could not be played, if their files are there.
+    private func removeUnlessMissing(_ unplayable: [(id: Library.Track.ID, url: URL)]) async {
+        var ids: Set<Library.Track.ID> = []
+        for track in unplayable where await library.canRead(track.url) { ids.insert(track.id) }
+        if !ids.isEmpty { await remove(ids) }
+    }
+
+    private func useLibrary(_ body: () async throws -> Void) async {
+        do {
+            try await body()
+        } catch {
+            ownProblem = .couldNotUseLibrary(reason: reason(for: error))
+        }
     }
 }

@@ -45,6 +45,72 @@ struct PlaybackEngineTests {
         #expect(await events.next() == .finished)
     }
 
+    @Test(arguments: Format.allCases)
+    func goesStraightOnToTheNextFile(format: Format) async throws {
+        let (first, second) = (try silence(.aac), try silence(format))
+        defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
+        var events = try await engine.open(first).events.makeAsyncIterator()
+        await engine.play()
+        await engine.prepare(second)
+        try expectWentOn(await events.next(), to: second)
+        #expect(await events.next() == .finished)
+    }
+
+    @Test func stopsIfTheNextFileIsTakenBack() async throws {
+        let (first, second) = (try silence(.wav), try silence(.wav))
+        defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
+        var events = try await engine.open(first).events.makeAsyncIterator()
+        await engine.prepare(second)
+        await engine.prepare(nil)
+        await engine.play()
+        #expect(await events.next() == .finished)
+    }
+
+    @Test func stopsWhenItIsSentToTheEnd() async throws {
+        let (first, second) = (try silence(.wav), try silence(.wav))
+        defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
+        let file = try await engine.open(first)
+        var events = file.events.makeAsyncIterator()
+        await engine.prepare(second)
+        await engine.play()
+        await engine.seek(to: file.duration)
+        #expect(await events.next() == .finished)
+        // From its start again, it goes on as before.
+        await engine.seek(to: 0)
+        await engine.play()
+        try expectWentOn(await events.next(), to: second)
+    }
+
+    @Test func keepsTheNextFileReadyWhenAnotherIsOpened() async throws {
+        let (first, second) = (try silence(.wav), try silence(.wav))
+        defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
+        _ = try await engine.open(first)
+        await engine.prepare(second)
+        var events = try await engine.open(first).events.makeAsyncIterator()
+        await engine.play()
+        try expectWentOn(await events.next(), to: second)
+    }
+
+    private func expectWentOn(_ event: PlaybackEvent?, to url: URL) throws {
+        guard case .wentOn(let next, let duration) = event else {
+            Issue.record("it did not go on: \(String(describing: event))")
+            return
+        }
+        #expect(next == url)
+        #expect(abs(duration - 1.0 / 3) < 0.06, "it says \(duration) seconds")
+    }
+
+    /// The file may have come or been put right since.
+    @Test func opensAFileThatCouldNotBeMadeReady() async throws {
+        let file = try silence(.wav)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let elsewhere = file.appendingPathExtension("wav")
+        try FileManager.default.moveItem(at: file, to: elsewhere)
+        await engine.prepare(file)
+        try FileManager.default.moveItem(at: elsewhere, to: file)
+        #expect(try await engine.open(file).duration > 0)
+    }
+
     @Test func playsAgainFromTheStart() async throws {
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }

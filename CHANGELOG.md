@@ -5,8 +5,9 @@
 
 ## 0.2
 
-- (macOS) Open several music files and folders at once, with or without subfolders. They are added to the end of a list, and an empty list starts playing. Files and folders can also be dragged onto the window.
-- (macOS) Double-click a track in the list to play it. The tracks after it follow, and then those from the top. A track comes off the list when it has played to its end, and one that is left before then picks up where it was left. A track that cannot be opened or played comes off the list too.
+- (macOS) Open several music files and folders at once, with or without subfolders. They are added to a library, which the app remembers and shows when it launches. If the library was empty, they start playing. Files and folders can also be dragged onto the window, and the music files stay where they are. Files protected by DRM (`.m4p`) are left out.
+- (macOS) Double-click a track to play it, and the ones after it follow. While a track plays, the next one is made ready, so that playback goes straight on to it. If a track cannot be opened, or fails partway through, an alert says why, and the next one that can be opened plays. A track that turns out not to be playable is removed from the library. One whose file cannot be found stays, since its drive may only be disconnected. A file on a cloud drive that is not on the Mac yet is downloaded before it plays, while the track before it is playing if there is one.
+- (macOS) Remove the selected tracks from the library with Delete or the shortcut menu. Their files are not touched.
 
 ## 0.1
 

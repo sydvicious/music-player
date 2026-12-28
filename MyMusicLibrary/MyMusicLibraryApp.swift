@@ -8,7 +8,10 @@ import SwiftUI
 
 @main
 struct MyMusicLibraryApp: App {
-    @State private var list = PlaybackList(player: Player(engine: AVPlayerEngine()))
+    @State private var list = PlaybackList(
+        player: Player(engine: AVPlayerEngine()),
+        library: Library(file: libraryFile)
+    )
     @State private var isChoosing = false
 
     var body: some Scene {
@@ -36,4 +39,11 @@ struct MyMusicLibraryApp: App {
             }
         }
     }
+}
+
+/// Where the library is kept, or nil while the app is hosting tests, which must
+/// not touch the user's own.
+private var libraryFile: URL? {
+    guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return nil }
+    return .applicationSupportDirectory.appending(path: "My Music Library/Library.sqlite")
 }

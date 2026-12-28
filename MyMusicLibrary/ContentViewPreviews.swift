@@ -25,17 +25,18 @@ struct PlayerPreview: View {
     init(state: State) {
         self.state = state
         _list = SwiftUI.State(
-            initialValue: PlaybackList(player: Player(engine: PreviewEngine(state: state))))
+            initialValue: PlaybackList(
+                player: Player(engine: PreviewEngine(state: state)), library: Library(file: nil)))
     }
 
     var body: some View {
         ContentView(list: list) {}
             .task {
                 guard state != .noFile else { return }
-                await list.append([
-                    URL(filePath: "/Music/03 The Nutcracker - Trepak.mp3"),
-                    URL(filePath: "/Music/02 Salvation is Created.mp3"),
-                    URL(filePath: "/Music/05 Sea Songs.mp3"),
+                await list.add([
+                    MusicSource(file: URL(filePath: "/Music/03 The Nutcracker - Trepak.mp3")),
+                    MusicSource(file: URL(filePath: "/Music/02 Salvation is Created.mp3")),
+                    MusicSource(file: URL(filePath: "/Music/05 Sea Songs.mp3")),
                 ])
                 if state == .paused { await list.togglePlayPause() }
             }
@@ -60,6 +61,7 @@ private nonisolated struct PreviewEngine: PlaybackEngine {
         return PlayableFile(duration: 83, events: events)
     }
 
+    func prepare(_ url: URL?) async {}
     func play() async {}
     func pause() async {}
     func close() async {}

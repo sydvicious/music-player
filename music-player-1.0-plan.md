@@ -17,11 +17,14 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Opening adds the tracks to the library, with the files left where they are: on the device's own drive, an external drive or a cloud drive. If the library was empty, it also starts playback.
   - The library is a collection of sources, and every track belongs to one. What is opened becomes a file system source.
   - Library database, with migrations from its first version.
+  - Remove the selected tracks from the library, after asking.
   - At launch, show the library, and ask for files only if it is empty. This replaces asking for a file every time.
   - Read existing tags: artist, album artist, title, album and so on.
   - A track list with columns for title, artist, album, track number, time, album artist, year, genre and format, and a menu to hide and show them. A file with no title tag shows its file name.
   - List tracks by folder, then by disc and track number, then by file name.
-  - Play any track in the list, and then the ones after it, in the order shown.
+  - Play any track in the list, and then the ones after it, in the order shown. If one cannot be opened, or fails partway through, show an alert, and then play the next one that can be opened, unless there are none left.
+  - When it is time to play a file on a cloud drive that is not on this device, ask its provider to download it, through `NSFileCoordinator`. This is for every provider, not only iCloud Drive.
+  - As soon as a track starts, open the next one ahead of time, so that the change between tracks is as seamless as possible. The engine then goes on to it by itself: `AVPlayerEngine` does this with `AVQueuePlayer`.
   - Leave files that cannot be played, such as damaged or DRM-protected ones, out of the library, and say how many were left out. Log each file that cannot be added or played.
   - Play MP3, FLAC, AAC, WAV and Apple Lossless, in stereo.
   - Find missing files, and notify about them.
@@ -59,7 +62,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 - **Two playback engines, `AVPlayer` and `AVAudioEngine`, starting with `AVPlayer`.** Both stay in the app for a long time, until Syd is forced to choose. Some file formats, playback scenarios or platforms may work better in one than the other, and the player should account for that.
 - **Every deliverable ends with a working app.** Each one evolves toward the shipping project, and none is only groundwork.
 - **Local files only in 1.0.** Streaming from a personal server is 2.0.
-- **No DRM-protected music.** The app does not play it, and the notes for the user say so.
+- **No DRM-protected music.** That includes every `.m4p` file. The app does not try to play it, and the notes for the user say so.
 - **No file format conversions.** Files are played as they are.
 - **The library is a collection of sources.** There are three kinds: the app's own library, file system sources, and, from 2.0, streams from another My Music Library. Music can then be used wherever it is.
 - **The app changes only the files in its own library.** Files in any other source are left alone, and edits to their tags are kept in the database.
@@ -67,6 +70,9 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 - **The app's own library comes before tag editing.** It holds the only files that tag editing may change.
 - **Credits live in the database as well as the files.** The database can hold them even where a file cannot, or may not be changed.
 - **No Core Data, and so no SwiftData, which is built on it.** The 2.0 streaming server will not run on an Apple system, so the library database has to be one that other systems can use.
+- **SQLite, used directly.** It comes with Apple's systems, so it adds no dependency, and its file and its SQL work on the systems a streaming server might run on.
+- **Opening a file again adds it again.** A file that is already in the library, or is in a folder that overlaps one already opened, becomes another track, with its own rating and play count.
+- **Removing a track.** If the track is in the app's own library, its file is moved to the Trash. If it is in another source, its file is not touched. The app asks first.
 - **The database supports migrations.** Its structure will change as features arrive, and ratings, playlists and credits have to survive each change.
 - **No third-party dependencies.** Syd's rule for all his projects.
 - **Release machinery comes first.** Syd's rule for every new app, so the first commit already versions.
@@ -105,7 +111,6 @@ The tests make their own sample files, silent and with made-up tags, including M
 
 Open questions:
 
-- Which database to use, now that Core Data and SwiftData are ruled out. SQLite used directly is the leading candidate: it comes with Apple's systems, so it adds no dependency, and it works on other systems and from other languages.
 - How the user is notified of missing files.
 - Whether the app watches folders for changes, or scans when asked.
 - Whether clicking a column heading sorts the list.
@@ -116,7 +121,6 @@ Risks:
 - **Folder access.** A sandboxed Mac app keeps access to a chosen folder between launches only through a security-scoped bookmark. iOS restricts the app to its own container and to what the user picks.
 - **Size.** Reading tags from a large library takes time and must not block the interface.
 - **Recognizing a track again.** If a file is moved, renamed or retagged, its path is not enough to match it to its database record. Ratings and playlists hang off that record, so a wrong match loses them. This decision is hard to change later.
-- **The same file in two sources.** A file can be added where it is and also imported, or be inside two added folders. The library needs a rule for whether that is one track or two.
 - **Missing versus unavailable.** A disconnected drive must not make its whole contents look deleted.
 - **Migrations are ours to write.** Core Data and SwiftData would have handled simple ones. Written as plain SQL, they could also be used by the server.
 - **Schema changes.** From here on there is real data to preserve, so each change needs a tested migration.

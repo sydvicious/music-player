@@ -24,7 +24,16 @@ final class FakeEngine: PlaybackEngine {
     /// Where it is in the file, in seconds.
     var time: TimeInterval = 0
 
+    /// Cannot get any file ready, so it stops at the end of each.
+    var cannotPrepare = false
+
     private(set) var openFile: String?
+    /// How many files it was told to open.
+    private(set) var opens = 0
+    /// The file that it goes on to by itself.
+    private(set) var next: URL?
+    /// The names of the files it was asked to get ready, in order.
+    private(set) var prepared: [String] = []
     private(set) var isPlaying = false
     /// Everywhere it was told to go, in order.
     private(set) var seeks: [TimeInterval] = []
@@ -34,6 +43,7 @@ final class FakeEngine: PlaybackEngine {
     private var events: AsyncStream<PlaybackEvent>.Continuation?
 
     func open(_ url: URL) async throws -> PlayableFile {
+        opens += 1
         let name = url.lastPathComponent
         if holds.contains(name) {
             await withCheckedContinuation { held[name] = $0 }
@@ -42,10 +52,19 @@ final class FakeEngine: PlaybackEngine {
         events?.finish()
         isPlaying = false
         openFile = name
+        if next == url { next = nil }
         time = 0
         let (stream, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
         events = continuation
         return PlayableFile(duration: duration, events: stream)
+    }
+
+    func prepare(_ url: URL?) async {
+        next = nil
+        guard let url else { return }
+        let name = url.lastPathComponent
+        prepared.append(name)
+        if !cannotPrepare, !refuses.contains(name), !holds.contains(name) { next = url }
     }
 
     func play() async { isPlaying = true }
@@ -53,6 +72,7 @@ final class FakeEngine: PlaybackEngine {
 
     func close() async {
         openFile = nil
+        next = nil
         isPlaying = false
         events?.finish()
     }
@@ -74,8 +94,15 @@ final class FakeEngine: PlaybackEngine {
         heldSeek = nil
     }
 
-    /// Plays to the end, and stops there by itself.
+    /// Plays to the end, and goes on to the next file, or stops if there is none.
     func reachEnd() {
+        if let next {
+            self.next = nil
+            openFile = next.lastPathComponent
+            time = 0
+            send(.wentOn(to: next, duration: duration))
+            return
+        }
         time = duration
         isPlaying = false
         send(.finished)

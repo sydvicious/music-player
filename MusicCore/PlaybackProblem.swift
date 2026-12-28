@@ -11,19 +11,22 @@ public enum PlaybackProblem: Equatable, Sendable {
     /// It opened, and then something went wrong.
     case couldNotPlay(fileName: String, reason: String)
     case noMusicFound
+    case couldNotUseLibrary(reason: String)
 
     public var title: String {
         switch self {
         case .couldNotOpen(let fileName, _): "“\(fileName)” could not be opened."
         case .couldNotPlay(let fileName, _): "“\(fileName)” could not be played."
-        case .noMusicFound: "No music was found."
+        case .noMusicFound: "My Music Library cannot find any valid music files."
+        case .couldNotUseLibrary: "The library could not be read or changed."
         }
     }
 
+    /// Empty if the title says it all.
     public var reason: String {
         switch self {
-        case .couldNotOpen(_, let reason), .couldNotPlay(_, let reason): reason
-        case .noMusicFound: "There are no music files in what you opened."
+        case .couldNotOpen(_, let reason), .couldNotPlay(_, let reason), .couldNotUseLibrary(let reason): reason
+        case .noMusicFound: ""
         }
     }
 }

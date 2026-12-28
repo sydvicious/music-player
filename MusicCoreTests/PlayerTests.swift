@@ -4,7 +4,7 @@
 //
 
 import Foundation
-import MusicCore
+@testable import MusicCore
 import Testing
 
 @MainActor
@@ -177,29 +177,7 @@ struct PlayerTests {
         #expect(player.status == .playing)
     }
 
-    // MARK: Picking up where it left off
-
-    @Test func picksUpAFileWhereItLeftOff() async {
-        await player.open(song)
-        engine.time = 12
-        await until { player.position == 12 }
-        await player.open(other)
-        await player.open(song)
-        #expect(player.position == 12)
-        await until { engine.time == 12 && engine.isPlaying }
-        #expect(player.status == .playing)
-    }
-
-    @Test func startsAgainAFileThatHadEnded() async {
-        await player.open(song)
-        engine.reachEnd()
-        await until { player.status == .paused }
-        await player.open(other)
-        await player.open(song)
-        #expect(player.position == 0)
-        #expect(engine.isPlaying)
-        #expect(engine.seeks.isEmpty)
-    }
+    // MARK: Closing
 
     @Test func closesItsFile() async {
         await player.open(song)
@@ -212,24 +190,24 @@ struct PlayerTests {
     // MARK: Several files at once
 
     @Test func playsTheFirstOfSeveralFiles() async {
-        await player.open([song, other])
+        await player.open([.init(song), .init(other)])
         #expect(player.fileName == "Song.flac")
         #expect(player.status == .playing)
         #expect(player.problem == nil)
     }
 
-    @Test func skipsFilesThatCannotBeOpened() async {
+    @Test func reportsAFileThatCannotBeOpenedAndPlaysTheNext() async {
         engine.refuses = ["Song.flac"]
-        await player.open([song, other])
+        await player.open([.init(song), .init(other)])
         #expect(player.fileName == "Other.mp3")
         #expect(player.status == .playing)
-        #expect(player.problem == nil)
+        #expect(player.problem == .couldNotOpen(fileName: "Song.flac", reason: "It is not music."))
     }
 
     @Test func reportsTheFirstFileWhenNoneCanBeOpened() async {
         await player.open(URL(filePath: "/Music/Before.mp3"))
         engine.refuses = ["Song.flac", "Other.mp3"]
-        await player.open([song, other])
+        await player.open([.init(song), .init(other)])
         #expect(player.problem == .couldNotOpen(fileName: "Song.flac", reason: "It is not music."))
         #expect(player.fileName == "Before.mp3")
         #expect(player.status == .playing)
@@ -248,7 +226,7 @@ struct PlayerTests {
         let last = URL(filePath: "/Music/Last.mp3")
         engine.refuses = ["Song.flac"]
         engine.holds = ["Song.flac"]
-        let several = Task { await player.open([song, other]) }
+        let several = Task { await player.open([.init(song), .init(other)]) }
         await until { engine.isHolding("Song.flac") }
         await player.open(last)
         engine.finishOpening("Song.flac")
@@ -443,5 +421,46 @@ struct PlayerTests {
         player.endDragging()
         await until { player.status == .paused }
         #expect(!engine.isPlaying)
+    }
+
+    // MARK: Going straight on to the next file
+
+    private static let first = URL(filePath: "/First.mp3")
+    private static let second = URL(filePath: "/Second.mp3")
+
+    @Test func showsTheFileThatTheEngineWentOnTo() async {
+        await player.open(Self.first)
+        await player.prepare(Self.second, named: "Second")
+        engine.time = 99
+        await until { player.position == 99 }
+        engine.duration = 50
+        engine.reachEnd()
+        await until { player.fileName == "Second" }
+        #expect(player.duration == 50)
+        #expect(player.position < 99)
+        #expect(player.status == .playing)
+        #expect(engine.isPlaying)
+        engine.reachEnd()
+        await until { player.status == .paused }
+    }
+
+    @Test func staysPausedIfTheEngineHadJustGoneOn() async {
+        await player.open(Self.first)
+        await player.prepare(Self.second, named: "Second")
+        engine.reachEnd()
+        await player.togglePlayPause()
+        await until { player.fileName == "Second" }
+        #expect(player.status == .paused)
+        #expect(!engine.isPlaying)
+    }
+
+    /// The slider can still be dragged back from the end.
+    @Test func doesNotGoOnDuringADrag() async {
+        await player.open(Self.first)
+        await player.prepare(Self.second, named: "Second")
+        player.beginDragging()
+        await until { engine.next == nil }
+        player.endDragging()
+        await until { engine.next == Self.second }
     }
 }

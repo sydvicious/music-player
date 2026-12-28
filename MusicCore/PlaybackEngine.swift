@@ -16,8 +16,17 @@ public protocol PlaybackEngine: Sendable {
     /// before stays open, and goes on playing if it was. If another file is
     /// opened before this one is ready, the later one wins, and this throws a
     /// `CancellationError`.
-    ///
     func open(_ url: URL) async throws -> PlayableFile
+
+    /// Gets a file ready to follow the open one, in place of any other. When the
+    /// open file has played to its end, the engine goes straight on to this one by
+    /// itself, and says so with `wentOn`. It does not if it was sent to the end
+    /// by `seek`.
+    ///
+    /// The open file is not disturbed. If the next one cannot be got ready, the
+    /// open file finishes as if there were none, and `open` says why. The next
+    /// file stays ready when another is opened. `nil` is for no file.
+    func prepare(_ url: URL?) async
 
     /// Plays the open file from where it is. Does nothing if it is playing.
     func play() async
@@ -40,8 +49,8 @@ public protocol PlaybackEngine: Sendable {
 public struct PlayableFile: Sendable {
     /// In seconds, or 0 if it is not known.
     public let duration: TimeInterval
-    /// What happens to the file from here on. It ends when another file takes
-    /// this one's place.
+    /// What happens to the file from here on, and to those that the engine goes on
+    /// to by itself. It ends when another file is opened in its place.
     public let events: AsyncStream<PlaybackEvent>
 
     public init(duration: TimeInterval, events: AsyncStream<PlaybackEvent>) {
@@ -53,8 +62,11 @@ public struct PlayableFile: Sendable {
 /// Something that happens to a file by itself, rather than because the engine
 /// was asked for it.
 public enum PlaybackEvent: Equatable, Sendable {
-    /// It played to its end.
+    /// It played to its end, and the engine stopped there.
     case finished
+    /// It played to its end, and the engine is now playing the file that it was
+    /// asked to prepare. The duration is as in `PlayableFile`.
+    case wentOn(to: URL, duration: TimeInterval)
     /// It could not go on playing. The reason is for the user to read.
     case failed(reason: String)
 }

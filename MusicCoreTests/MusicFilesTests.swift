@@ -33,8 +33,16 @@ struct MusicFilesTests {
 
     @Test func findsEveryFormatAndNothingElse() async throws {
         try await withFolder(["a.mp3", "b.flac", "c.m4a", "d.wav", "cover.jpg", "notes.txt", ".hidden.mp3"]) { folder in
-            let found = await musicFiles(in: [folder], includingSubfolders: true)
+            let found = await findMusic(in: [folder], includingSubfolders: true).flatMap(\.files)
             #expect(names(found, in: folder) == ["a.mp3", "b.flac", "c.m4a", "d.wav"])
+        }
+    }
+
+    @Test func leavesOutProtectedFiles() async throws {
+        try await withFolder(["A/1.m4p", "A/2.M4P", "A/3.m4a", "b.m4p"]) { folder in
+            let inFolder = await findMusic(in: [folder], includingSubfolders: true).flatMap(\.files)
+            #expect(names(inFolder, in: folder) == ["A/3.m4a"])
+            #expect(await findMusic(in: [folder.appending(path: "b.m4p")], includingSubfolders: true).isEmpty)
         }
     }
 
@@ -42,14 +50,14 @@ struct MusicFilesTests {
     @Test func sortsByFolderThenByFileName() async throws {
         let files = ["B/1.mp3", "A/10.mp3", "A/2.mp3", "A/Disc 1/1.mp3", "z.mp3"]
         try await withFolder(files) { folder in
-            let found = await musicFiles(in: [folder], includingSubfolders: true)
+            let found = await findMusic(in: [folder], includingSubfolders: true).flatMap(\.files)
             #expect(names(found, in: folder) == ["z.mp3", "A/2.mp3", "A/10.mp3", "A/Disc 1/1.mp3", "B/1.mp3"])
         }
     }
 
     @Test func leavesOutSubfolders() async throws {
         try await withFolder(["A/1.mp3", "z.mp3"]) { folder in
-            let found = await musicFiles(in: [folder], includingSubfolders: false)
+            let found = await findMusic(in: [folder], includingSubfolders: false).flatMap(\.files)
             #expect(names(found, in: folder) == ["z.mp3"])
         }
     }
@@ -57,13 +65,23 @@ struct MusicFilesTests {
     @Test func takesFilesAndFoldersTogether() async throws {
         try await withFolder(["A/1.mp3", "b.mp3", "c.txt"]) { folder in
             let chosen = ["b.mp3", "c.txt", "A"].map { folder.appending(path: $0) }
-            let found = await musicFiles(in: chosen, includingSubfolders: false)
+            let found = await findMusic(in: chosen, includingSubfolders: false).flatMap(\.files)
             #expect(names(found, in: folder) == ["A/1.mp3", "b.mp3"])
         }
     }
 
     @Test func findsNothingWhereThereIsNothing() async {
         let gone = URL(filePath: "/nowhere/\(UUID().uuidString)")
-        #expect(await musicFiles(in: [gone], includingSubfolders: true).isEmpty)
+        #expect(await findMusic(in: [gone], includingSubfolders: true).flatMap(\.files).isEmpty)
+    }
+
+    @Test func keepsWhatWasChosenApartFromWhatIsInIt() async throws {
+        try await withFolder(["A/Disc 1/1.mp3", "A/2.mp3", "b.mp3", "Empty/c.txt"]) { folder in
+            let chosen = ["b.mp3", "A", "Empty"].map { folder.appending(path: $0) }
+            let found = await findMusic(in: chosen, includingSubfolders: true)
+            #expect(found.map(\.url) == [chosen[1], chosen[0]])
+            #expect(found.map(\.kind) == [.folder, .file])
+            #expect(found.map(\.paths) == [["2.mp3", "Disc 1/1.mp3"], [""]])
+        }
     }
 }
