@@ -10,12 +10,6 @@
       "Base",
     ],
   },
-  "packages": [
-    {
-      "kind": "local",
-      "path": "MusicCore",
-    },
-  ],
   "files": [
     {
       "kind": "group",
@@ -23,6 +17,17 @@
       "children": [
         { "path": "<PRODUCTS>/My Music Library.app", "id": "621781F530E18F920094C4E9", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/MyMusicLibraryTests.xctest", "id": "6218A92930E18F9200D1B7EE", "type": "wrapper.cfbundle", "index": false },
+        {
+          "path": "<PRODUCTS>/MusicCore.framework",
+          "id": "62939DC630E200DB00F51516",
+          "type": "wrapper.framework",
+          "index": false,
+          "target-membership": [
+            "MyMusicLibrary/frameworks",
+            "MusicCoreTests/frameworks",
+          ],
+        },
+        { "path": "<PRODUCTS>/MusicCoreTests.xctest", "id": "629D2D0830E200DC00853FF6", "type": "wrapper.cfbundle", "index": false },
       ],
     },
     { "kind": "folder", "path": "MyMusicLibrary", "target-membership": [ "MyMusicLibrary" ] },
@@ -33,7 +38,8 @@
     { "path": "CHANGELOG.md" },
     { "path": "TODO.md" },
     { "path": "music-player-1.0-plan.md" },
-    { "path": "MusicCore" },
+    { "kind": "folder", "path": "MusicCore", "target-membership": [ "MusicCore" ] },
+    { "kind": "folder", "path": "MusicCoreTests", "target-membership": [ "MusicCoreTests" ] },
   ],
   "targets": [
     {
@@ -45,17 +51,13 @@
         { "name": "Debug", "file": "Version.xcconfig" },
         { "name": "Release", "file": "Version.xcconfig" },
       ],
+      "dependencies": [
+        "MusicCore",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
-      ],
-      "package-product-members": [
-        {
-          "package": "MusicCore",
-          "product-name": "MusicCore",
-          "build-phase": { "build-phase": "frameworks" },
-        },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
@@ -139,6 +141,63 @@
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SDKROOT": "macosx",
         "SUPPORTED_PLATFORMS": "macosx",
+      },
+    }, {
+      "name": "MusicCore",
+      "id": "62939DC530E200DB00F51516",
+      "product": "Products/MusicCore.framework",
+      "product-type": "framework",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Version.xcconfig" },
+        { "name": "Release", "file": "Version.xcconfig" },
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "CODE_SIGN_STYLE": "Automatic",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
+        "MACH_O_TYPE": "staticlib",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.sydpolk.MusicCore",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "auto",
+        "SKIP_INSTALL": "YES",
+        "SUPPORTED_PLATFORMS": "macosx iphoneos iphonesimulator",
+        "SUPPORTS_MACCATALYST": "NO",
+        "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        "TARGETED_DEVICE_FAMILY": "1,2",
+      },
+    }, {
+      "name": "MusicCoreTests",
+      "id": "629D2D0730E200DC00853FF6",
+      "product": "Products/MusicCoreTests.xctest",
+      "product-type": "bundle.unit-test",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Version.xcconfig" },
+        { "name": "Release", "file": "Version.xcconfig" },
+      ],
+      "dependencies": [
+        "MusicCore",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "CODE_SIGN_STYLE": "Automatic",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.sydpolk.MusicCoreTests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "auto",
+        "SUPPORTED_PLATFORMS": "macosx iphoneos iphonesimulator",
+        "SUPPORTS_MACCATALYST": "NO",
+        "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        "TARGETED_DEVICE_FAMILY": "1,2",
       },
     },
   ],

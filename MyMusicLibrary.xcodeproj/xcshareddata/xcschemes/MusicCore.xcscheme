@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "MusicCore"
-               BuildableName = "MusicCore"
+               BlueprintIdentifier = "62939DC530E200DB00F51516"
+               BuildableName = "MusicCore.framework"
                BlueprintName = "MusicCore"
-               ReferencedContainer = "container:MusicCore">
+               ReferencedContainer = "container:MyMusicLibrary.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -30,7 +30,7 @@
       shouldUseLaunchSchemeArgsEnv = "YES">
       <TestPlans>
          <TestPlanReference
-            reference = "container:MusicCore/MusicCore.xctestplan"
+            reference = "container:MusicCoreTests/MusicCore.xctestplan"
             default = "YES">
          </TestPlanReference>
       </TestPlans>

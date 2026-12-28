@@ -50,7 +50,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 # Design Decisions
 
 - **The app is called My Music Library, with the bundle identifier `com.sydpolk.MyMusicLibrary`.** The name says these are the user's own files. The identifier is permanent, because changing it would cut the app off from its own library and settings.
-- **Mac app first, with iOS-ready code.** The Mac gets to daily use soonest, and building and testing the shared code for iOS from the start shows up anything that does not work there.
+- **Mac app first, with iOS-ready code.** The Mac gets to daily use soonest, and building and testing the shared code for iOS from the start shows up anything that does not work there. The shared code is `MusicCore`, a framework in the project. It uses no SwiftUI, UIKit or AppKit, so its tests need no app.
 - **Apple TV waits for 2.0, with no tvOS work before then.** Apple TV needs streaming to reach the music, and that is in 2.0.
 - **macOS 27.0 and iOS 27.0 or later, with no support for any 26 system.** A new app has no users on older systems, so there is no 26 to test and no fallbacks to write.
 - **Apple silicon only, with no support for Intel Macs.** There is one Mac version to build, test and release.

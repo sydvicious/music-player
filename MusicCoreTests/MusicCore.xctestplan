@@ -11,8 +11,8 @@
     {
       "parallelizable" : true,
       "target" : {
-        "containerPath" : "container:MusicCore",
-        "identifier" : "MusicCoreTests",
+        "containerPath" : "container:MyMusicLibrary.xcodeproj",
+        "identifier" : "629D2D0730E200DC00853FF6",
         "name" : "MusicCoreTests"
       }
     }
