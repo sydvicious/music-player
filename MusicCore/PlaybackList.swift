@@ -19,8 +19,15 @@ public final class PlaybackList {
     public private(set) var tracks: [Library.Track] = []
     /// How the tracks are sorted, or nil if they are in folder order.
     public var sorting: TrackComparator? {
-        didSet { if sorting != oldValue { arrange() } }
+        didSet { if sorting != oldValue { arrange(isNewOrder: true) } }
     }
+    /// Changes when a large list has been put in a new order. A table should then
+    /// start afresh: SwiftUI's takes over 5 seconds to move 43,000 rows, and a
+    /// seventh of a second to show them anew.
+    public private(set) var arrangement = 0
+    /// Tags that have been read since the tracks were last arranged. They are
+    /// apart from the tracks so that showing them does not touch the whole list.
+    private var newTags: [Library.Track.ID: Tags] = [:]
     /// False until the library has been read.
     public private(set) var isLoaded = false
     public let player: Player
@@ -135,9 +142,15 @@ public final class PlaybackList {
 
     // MARK: Tags and order
 
-    private func arrange() {
-        tracks = added.inFolderOrder()
-        if let sorting { tracks = tracks.sorted(by: sorting) }
+    /// The tags of a track in the list, as soon as they have been read.
+    public func tags(of track: Library.Track) -> Tags? { newTags[track.id] ?? track.tags }
+
+    /// - Parameter isNewOrder: True if most tracks may change places.
+    private func arrange(isNewOrder: Bool = false) {
+        let arranged = added.inFolderOrder()
+        tracks = sorting.map { arranged.sorted(by: $0) } ?? arranged
+        newTags = [:]
+        if isNewOrder, tracks.count > 2_000 { arrangement += 1 }
         prepareNext()
     }
 
@@ -159,12 +172,23 @@ public final class PlaybackList {
         guard !ids.isEmpty else { return }
         reading.formUnion(ids)
         Task {
+            // Showing a large list in a new order holds up the window for a
+            // moment, so that is done less and less often.
+            var wait = Duration.seconds(3)
+            var lastArranged = ContinuousClock.now
             for await batch in library.readTags(of: ids) {
                 for index in added.indices {
                     if let tags = batch[added[index].id] { added[index].tags = tags }
                 }
-                arrange()
+                newTags.merge(batch) { $1 }
+                // In folder order, tracks move only within their own folder. Sorted
+                // by a column, they could move anywhere, so that waits for the rest.
+                guard sorting == nil, ContinuousClock.now - lastArranged > wait else { continue }
+                if !added.inFolderOrder().elementsEqual(tracks, by: { $0.id == $1.id }) { arrange() }
+                lastArranged = .now
+                wait *= 2
             }
+            if !newTags.isEmpty { arrange(isNewOrder: sorting != nil) }
             reading.subtract(ids)
         }
     }

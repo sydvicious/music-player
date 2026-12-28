@@ -17,10 +17,21 @@ struct LibraryTagsTests {
         struct NotMusic: Error {}
         private var tags: [String: Tags] = [:]
         private(set) var reads: [String] = []
+        /// The name of a file that is not read until `answer`.
+        private var slow: String?
+        private var waiting: CheckedContinuation<Void, Never>?
+
+        func slowDown(_ name: String) { slow = name }
+        func answer() {
+            slow = nil
+            waiting?.resume()
+            waiting = nil
+        }
 
         func set(_ tags: [String: Tags]) { self.tags = tags }
-        func read(_ url: URL) throws -> Tags {
+        func read(_ url: URL) async throws -> Tags {
             reads.append(url.lastPathComponent)
+            if url.lastPathComponent == slow { await withCheckedContinuation { waiting = $0 } }
             guard let tags = tags[url.lastPathComponent] else { throw NotMusic() }
             return tags
         }
@@ -173,7 +184,62 @@ struct LibraryTagsTests {
         #expect(engine.opens == 0)
     }
 
+    // MARK: While tags are being read
+
+    /// One slow file does not hold up the tags of the rest. They are shown at
+    /// once, and the list is sorted again only when all of them are there.
+    @Test func showsTagsWhileOthersAreStillBeingRead() async throws {
+        await fake.set([
+            "1.mp3": Tags(title: "Cherry"), "2.mp3": Tags(title: "Banana"), "3.mp3": Tags(title: "Apple"),
+        ])
+        await fake.slowDown("2.mp3")
+        let library = library()
+        try await library.add([album("Album", "1.mp3", "2.mp3", "3.mp3")])
+        let list = list(library)
+        list.sorting = TrackComparator(.title)
+        await list.load()
+        await until { list.tracks.map { list.tags(of: $0)?.title } == ["Cherry", nil, "Apple"] }
+        #expect(list.tracks.map(\.name) == ["1.mp3", "2.mp3", "3.mp3"])
+        await fake.answer()
+        await until { list.tracks.map(\.title) == ["Apple", "Banana", "Cherry"] }
+        #expect(list.tracks.map { list.tags(of: $0)?.title } == ["Apple", "Banana", "Cherry"])
+    }
+
+    /// If it is sorted in the meantime, it goes by what is known by then.
+    @Test func sortsByTheTagsReadSoFar() async throws {
+        await fake.set(["1.mp3": Tags(title: "Cherry"), "2.mp3": Tags(), "3.mp3": Tags(title: "Apple")])
+        await fake.slowDown("2.mp3")
+        let library = library()
+        try await library.add([album("Album", "1.mp3", "2.mp3", "3.mp3")])
+        let list = list(library)
+        await list.load()
+        await until { list.tracks.map { list.tags(of: $0)?.title } == ["Cherry", nil, "Apple"] }
+        list.sorting = TrackComparator(.title)
+        #expect(list.tracks.map(\.title) == ["2.mp3", "Apple", "Cherry"])
+        await fake.answer()
+        await until { list.tracks.allSatisfy { $0.tags != nil } }
+    }
+
     // MARK: Sorting
+
+    /// A table takes seconds to move tens of thousands of rows.
+    @Test func startsAfreshWhenALargeListIsSorted() async throws {
+        func order(after change: (PlaybackList) -> Void, count: Int) async throws -> Bool {
+            let library = Library(file: nil, disk: disk, readTags: nil)
+            let source = MusicSource(
+                url: URL(filePath: "/Volumes/Local/Many"), kind: .folder, includesSubfolders: true,
+                paths: (0..<count).map { "\($0).mp3" })
+            try await library.add([source])
+            let list = list(library)
+            await list.load()
+            let before = list.arrangement
+            change(list)
+            return list.arrangement != before
+        }
+        #expect(try await order(after: { $0.sorting = TrackComparator(.title) }, count: 3_000))
+        #expect(try await !order(after: { $0.sorting = TrackComparator(.title) }, count: 100))
+        #expect(try await !order(after: { $0.sorting = nil }, count: 3_000))
+    }
 
     @Test func playsInTheOrderThatIsShown() async throws {
         await fake.set([

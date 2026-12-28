@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //
 
+import Foundation
 import Testing
 
 @testable import MusicCore
@@ -34,6 +35,10 @@ struct TaskQueueTests {
         let task = Task { [queue, work] in try await queue.run(priority) { await work.do(name) } }
         try await Task.sleep(for: .milliseconds(20))
         return task
+    }
+
+    @Test func doesAsManyThingsAtOnceAsThereAreCores() {
+        #expect(TaskQueue().limit == ProcessInfo.processInfo.activeProcessorCount)
     }
 
     @Test func givesBackWhatTheWorkMade() async throws {

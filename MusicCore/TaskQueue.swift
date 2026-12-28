@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //
 
+import Foundation
+
 /// Does several things at once, and has the rest wait their turn. Reading
 /// hundreds of files one after another is slow, and reading them all at once is
 /// no faster and leaves nothing for playback.
@@ -15,13 +17,14 @@ public actor TaskQueue {
         case background
     }
 
-    /// How many things are done at once.
+    /// How many things are done at once. One for each core is a good rule: with
+    /// more, reading tags gains little, and less is left for everything else.
     public nonisolated let limit: Int
     private var running = 0
     private var waiting: [(id: Int, turn: CheckedContinuation<Void, any Error>)] = []
     private var lastID = 0
 
-    public init(limit: Int) {
+    public init(limit: Int = ProcessInfo.processInfo.activeProcessorCount) {
         self.limit = limit
     }
 

@@ -21,7 +21,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - At launch, show the library, and ask for files only if it is empty. This replaces asking for a file every time.
   - Read existing tags: artist, album artist, title, album and so on.
   - For a file that stays in the cloud, download it, read its tags, and then remove the download, where the app can do that. It removes only what it downloaded itself. Where it cannot, as may be so for every service but iCloud Drive, wait until the file is downloaded to play. Until its tags are read, a track shows its file name, and the other columns are blank.
-  - A task queue does several things at once, so that disk libraries are read quickly. Reading tags and downloading the current and next tracks go through it, and playback never waits for the rest.
+  - A task queue does as many things at once as there are cores, so that disk libraries are read quickly. Reading tags and downloading the current and next tracks go through it, and playback never waits for the rest.
   - A track list with columns for title, artist, album, track number, time, album artist, year, genre and format, and a menu to hide and show them. A file with no title tag shows its file name.
   - List tracks by folder, then by disc and track number, then by file name.
   - Clicking a column heading sorts by it, and clicking it again reverses the order, with an arrow to show the direction. A View menu command goes back to folder order. Until there is a real queue, playback follows the sorted order.

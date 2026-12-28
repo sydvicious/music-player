@@ -48,7 +48,7 @@ public actor Library {
     ///   - queue: What reads and downloads files.
     ///   - readTags: Reads the tags of a file. If this is nil, none are read.
     public init(
-        file: URL?, disk: any Disk = SystemDisk(), queue: TaskQueue = TaskQueue(limit: 4),
+        file: URL?, disk: any Disk = SystemDisk(), queue: TaskQueue = TaskQueue(),
         readTags: TagReader? = { try await Tags(readingFrom: $0) }
     ) {
         self.file = file
@@ -155,23 +155,37 @@ public actor Library {
         AsyncStream { batches in
             let reading = Task {
                 var batch: [Track.ID: Tags] = [:]
-                var lastBatch = ContinuousClock.now
-                await withTaskGroup(of: (Track.ID, Tags?).self) { group in
+                // With no ID, it is time for the next batch.
+                await withTaskGroup(of: (id: Track.ID?, tags: Tags?).self) { group in
+                    func waitForBatch() {
+                        group.addTask {
+                            try? await Task.sleep(for: .milliseconds(500))
+                            return (nil, nil)
+                        }
+                    }
                     var left = ids[...]
+                    var unread = ids.count
+                    waitForBatch()
                     // The queue decides how many are read at once. This only keeps
                     // it from having to hold a whole library.
                     for id in left.prefix(queue.limit * 2) { group.addTask { (id, await self.tags(of: id)) } }
                     left = left.dropFirst(queue.limit * 2)
                     for await (id, tags) in group {
-                        if let tags { batch[id] = tags }
-                        if let id = left.popFirst() { group.addTask { (id, await self.tags(of: id)) } }
-                        if !batch.isEmpty, ContinuousClock.now - lastBatch > .milliseconds(500) {
-                            await save(batch)
-                            batches.yield(batch)
-                            batch = [:]
-                            lastBatch = .now
+                        if let id {
+                            if let tags { batch[id] = tags }
+                            if let next = left.popFirst() { group.addTask { (next, await self.tags(of: next)) } }
+                            unread -= 1
+                            if unread == 0 { break }
+                        } else {
+                            if !batch.isEmpty {
+                                await save(batch)
+                                batches.yield(batch)
+                                batch = [:]
+                            }
+                            waitForBatch()
                         }
                     }
+                    group.cancelAll()
                 }
                 if !batch.isEmpty {
                     await save(batch)

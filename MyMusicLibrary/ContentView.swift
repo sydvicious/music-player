@@ -67,7 +67,9 @@ struct ContentView: View {
             .width(60)
             .customizationID("status")
             .disabledCustomizationBehavior(.visibility)
-            TableColumn("Title", sortUsing: TrackComparator(.title)) { Text($0.title) }
+            TableColumn("Title", sortUsing: TrackComparator(.title)) { track in
+                TagText(list: list, track: track) { $0?.title ?? track.name }
+            }
                 .width(min: 80, ideal: 200)
                 .customizationID(TrackColumn.title.rawValue)
                 .disabledCustomizationBehavior(.visibility)
@@ -80,6 +82,7 @@ struct ContentView: View {
             column(.genre, ideal: 100) { $0.genre }
             column(.format, ideal: 90) { $0.format }
         }
+        .id(list.arrangement)
         .contextMenu(forSelectionType: Library.Track.ID.self) { ids in
             if ids.count == 1, let id = ids.first {
                 Button("Play") { Task { await list.play(id) } }
@@ -95,7 +98,7 @@ struct ContentView: View {
         .onDeleteCommand { removing = selection }
         .alert(
             removing.count == 1
-                ? "Remove “\(list.tracks.first { removing.contains($0.id) }?.title ?? "")” from the library?"
+                ? "Remove “\(title(of: removing.first))” from the library?"
                 : "Remove \(removing.count) tracks from the library?",
             isPresented: Binding { !removing.isEmpty } set: { if !$0 { removing = [] } }
         ) {
@@ -107,18 +110,34 @@ struct ContentView: View {
             Text(removing.count == 1 ? "Its file stays where it is." : "Their files stay where they are.")
         }
     }
+
+    private func title(of id: Library.Track.ID?) -> String {
+        guard let track = list.tracks.first(where: { $0.id == id }) else { return "" }
+        return list.tags(of: track)?.title ?? track.name
+    }
+
+    private func column(
+        _ column: TrackColumn, ideal: CGFloat, alignment: TableColumnAlignment = .automatic,
+        text: @escaping (Tags) -> String?
+    ) -> some TableColumnContent<Library.Track, TrackComparator> {
+        TableColumn(column.name, sortUsing: TrackComparator(column)) { (track: Library.Track) in
+            TagText(list: list, track: track) { $0.flatMap(text) ?? "" }
+                .monospacedDigit()
+        }
+        .width(min: 30, ideal: ideal)
+        .alignment(alignment)
+        .customizationID(column.rawValue)
+    }
 }
 
-private func column(
-    _ column: TrackColumn, ideal: CGFloat, alignment: TableColumnAlignment = .automatic,
-    text: @escaping (Tags) -> String?
-) -> some TableColumnContent<Library.Track, TrackComparator> {
-    TableColumn(column.name, sortUsing: TrackComparator(column)) { (track: Library.Track) in
-        Text(track.tags.flatMap(text) ?? "").monospacedDigit()
-    }
-    .width(min: 30, ideal: ideal)
-    .alignment(alignment)
-    .customizationID(column.rawValue)
+/// Something from a track's tags. It is a view of its own so that when tags have
+/// been read, only the rows in sight change, and not the whole table.
+private struct TagText: View {
+    let list: PlaybackList
+    let track: Library.Track
+    let text: (Tags?) -> String
+
+    var body: some View { Text(text(list.tags(of: track))) }
 }
 
 extension TrackColumn {

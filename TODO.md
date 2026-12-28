@@ -39,6 +39,11 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
   - **Risk: remembering the queue.** To bring these files back after quitting, the app has to save permission to reach each file or folder.
   - **Risk: CD track names.** Audio CDs usually do not carry names in a form the app can read. Naming them would rely on metadata lookup, above.
   - **Risk: CD drives.** They are slow to start and to jump around, and a disc can be ejected while it plays. This needs testing with a real drive and disc, on the Mac only.
+- Export the library, copying files from all of the sources
+  - **Justifications:** backups, setting up new machines, migrating to them, and so on.
+- Use Music.app to download tracks, both to read their tags and to play them
+  - When we are done with a file, remove the download, if it was downloaded for this.
+  - **Downside:** Music.app has to be running.
 - Play .AIFF files
 - Show the album artwork in the background somewhere during playback, and cycle through all artwork files for the track
   - **Risk: finding all the artwork.** A track can have several pictures inside the file, and more as image files in its folder. A folder that holds more than one album makes it unclear which images belong to the track.
