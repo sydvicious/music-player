@@ -5,6 +5,9 @@
 
 import Foundation
 import Observation
+import os
+
+private let log = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "playback")
 
 /// The player as a window shows it: which file is open, what it is doing, and
 /// where it is in it. It is on the Main Actor because windows are; the engine
@@ -25,7 +28,15 @@ public final class Player {
     public var canPlayOrPause: Bool { status == .playing || status == .paused }
     public var canSeek: Bool { canPlayOrPause && duration > 0 }
 
+    /// Called when a file has played to its end.
+    @ObservationIgnored var whenFinished: (() async -> Void)?
+    /// Called when a file that was open could not go on playing.
+    @ObservationIgnored var whenFailed: (() -> Void)?
+
     @ObservationIgnored private let engine: any PlaybackEngine
+    @ObservationIgnored private var url: URL?
+    /// Where playback left off in each file that has not played to its end.
+    @ObservationIgnored private var places: [URL: TimeInterval] = [:]
     @ObservationIgnored private var access: FileAccess?
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -50,20 +61,30 @@ public final class Player {
     }
 
     /// Opens a file and plays it. Until it is ready, a file that was already
-    /// open carries on, and if it cannot be opened, that file stays.
+    /// open carries on, and if it cannot be opened, that file stays. A file that
+    /// was left before its end picks up where it was left.
     public func open(_ url: URL) async {
         await open([url])
     }
 
     /// Opens the first of these files that can be opened, and plays it. The
     /// rest are ignored. If none of them can be, the problem is the first one's.
-    public func open(_ urls: [URL]) async {
+    ///
+    /// - Parameters:
+    ///   - refused: Called with the index of each file that cannot be opened.
+    ///   - opened: Called with the index of the file that was opened, at the
+    ///     moment that it takes the place of the one before it.
+    public func open(
+        _ urls: [URL],
+        refused: (Int) -> Void = { _ in },
+        opened: (Int) -> Void = { _ in }
+    ) async {
         guard !urls.isEmpty else { return }
         opens += 1
         let thisOpen = opens
         isOpening = true
         var firstProblem: PlaybackProblem?
-        for url in urls {
+        for (index, url) in urls.enumerated() {
             let access = FileAccess(url)
             let result: Result<PlayableFile, any Error>
             do {
@@ -77,9 +98,12 @@ public final class Player {
             switch result {
             case .success(let file):
                 isOpening = false
+                opened(index)
                 await play(file, at: url, access: access)
                 return
             case .failure(let error):
+                log.error("Could not open \(url.path(percentEncoded: false), privacy: .public): \(error, privacy: .public)")
+                refused(index)
                 firstProblem = firstProblem
                     ?? .couldNotOpen(fileName: url.lastPathComponent, reason: reason(for: error))
             }
@@ -94,6 +118,7 @@ public final class Player {
     private func play(_ file: PlayableFile, at url: URL, access: FileAccess) async {
         forgetFile()
         self.access = access
+        self.url = url
         fileName = url.lastPathComponent
         duration = file.duration
         status = .playing
@@ -103,16 +128,32 @@ public final class Player {
                 await self?.handle(event)
             }
         }
-        await engine.play()
+        if let place = places.removeValue(forKey: url), place < duration {
+            // It plays once it is there, so that its start is not heard first.
+            seek(to: place)
+        } else {
+            await engine.play()
+        }
         follow()
+    }
+
+    /// Closes the file, and stops any that is on its way.
+    public func close() async {
+        opens += 1
+        isOpening = false
+        forgetFile()
+        await engine.close()
     }
 
     public func dismissProblem() {
         problem = nil
     }
 
-    /// Goes back to having no file open. It does not tell the engine.
+    /// Goes back to having no file open, and remembers where it was in the one
+    /// that it had. It does not tell the engine.
     private func forgetFile() {
+        if let url { places[url] = isAtEnd || position == 0 ? nil : position }
+        url = nil
         listening?.cancel()
         listening = nil
         access = nil
@@ -208,6 +249,9 @@ public final class Player {
         guard isAtEnd, status == .playing else { return }
         status = .paused
         await engine.pause()
+        // Not in this task, which may be the one that listens to the file, and
+        // which is cancelled when another file takes its place.
+        if let whenFinished { Task { await whenFinished() } }
     }
 
     // MARK: Following the engine
@@ -221,10 +265,12 @@ public final class Player {
             position = duration
             if !isDragging { await stopAtEnd() }
         case .failed(let reason):
-            guard let fileName else { return }
+            guard let fileName, let url else { return }
+            log.error("Could not play \(url.path(percentEncoded: false), privacy: .public): \(reason, privacy: .public)")
             forgetFile()
             status = .noFilePlaying
             problem = .couldNotPlay(fileName: fileName, reason: reason)
+            whenFailed?()
             // If another file is on its way, it takes this one's place, and
             // closing now might close that one instead.
             if !isOpening { await engine.close() }
@@ -248,21 +294,5 @@ public final class Player {
         let position = await engine.position()
         guard thisOpen == opens, thisSeek == seeks, !isAtEnd else { return }
         self.position = min(position, duration > 0 ? duration : position)
-    }
-}
-
-/// Holds the sandbox's permission to read a file the user chose, for as long
-/// as the file is open.
-private final class FileAccess {
-    private let url: URL
-    private let isScoped: Bool
-
-    init(_ url: URL) {
-        self.url = url
-        isScoped = url.startAccessingSecurityScopedResource()
-    }
-
-    deinit {
-        if isScoped { url.stopAccessingSecurityScopedResource() }
     }
 }

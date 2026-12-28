@@ -20,19 +20,24 @@ struct PlayerPreview: View {
     }
 
     private let state: State
-    @SwiftUI.State private var player: Player
+    @SwiftUI.State private var list: PlaybackList
 
     init(state: State) {
         self.state = state
-        _player = SwiftUI.State(initialValue: Player(engine: PreviewEngine(state: state)))
+        _list = SwiftUI.State(
+            initialValue: PlaybackList(player: Player(engine: PreviewEngine(state: state))))
     }
 
     var body: some View {
-        ContentView(player: player, isChoosingFile: .constant(false))
+        ContentView(list: list) {}
             .task {
                 guard state != .noFile else { return }
-                await player.open(URL(filePath: "/Music/03 The Nutcracker - Trepak.mp3"))
-                if state == .paused { await player.togglePlayPause() }
+                await list.append([
+                    URL(filePath: "/Music/03 The Nutcracker - Trepak.mp3"),
+                    URL(filePath: "/Music/02 Salvation is Created.mp3"),
+                    URL(filePath: "/Music/05 Sea Songs.mp3"),
+                ])
+                if state == .paused { await list.togglePlayPause() }
             }
     }
 }

@@ -3,6 +3,11 @@
 
 # Changelog
 
+## 0.2
+
+- (macOS) Open several music files and folders at once, with or without subfolders. They are added to the end of a list, and an empty list starts playing. Files and folders can also be dragged onto the window.
+- (macOS) Double-click a track in the list to play it. The tracks after it follow, and then those from the top. A track comes off the list when it has played to its end, and one that is left before then picks up where it was left. A track that cannot be opened or played comes off the list too.
+
 ## 0.1
 
 - (macOS) Open a music file by dragging it onto the window. If several are dropped, the first one that can be opened plays.

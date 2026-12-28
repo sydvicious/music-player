@@ -5,22 +5,25 @@
 
 import Foundation
 
-/// Why there is no longer a file open, for an alert to say.
+/// What went wrong, for an alert to say.
 public enum PlaybackProblem: Equatable, Sendable {
     case couldNotOpen(fileName: String, reason: String)
     /// It opened, and then something went wrong.
     case couldNotPlay(fileName: String, reason: String)
+    case noMusicFound
 
     public var title: String {
         switch self {
         case .couldNotOpen(let fileName, _): "“\(fileName)” could not be opened."
         case .couldNotPlay(let fileName, _): "“\(fileName)” could not be played."
+        case .noMusicFound: "No music was found."
         }
     }
 
     public var reason: String {
         switch self {
         case .couldNotOpen(_, let reason), .couldNotPlay(_, let reason): reason
+        case .noMusicFound: "There are no music files in what you opened."
         }
     }
 }

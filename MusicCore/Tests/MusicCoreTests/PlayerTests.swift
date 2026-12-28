@@ -177,6 +177,38 @@ struct PlayerTests {
         #expect(player.status == .playing)
     }
 
+    // MARK: Picking up where it left off
+
+    @Test func picksUpAFileWhereItLeftOff() async {
+        await player.open(song)
+        engine.time = 12
+        await until { player.position == 12 }
+        await player.open(other)
+        await player.open(song)
+        #expect(player.position == 12)
+        await until { engine.time == 12 && engine.isPlaying }
+        #expect(player.status == .playing)
+    }
+
+    @Test func startsAgainAFileThatHadEnded() async {
+        await player.open(song)
+        engine.reachEnd()
+        await until { player.status == .paused }
+        await player.open(other)
+        await player.open(song)
+        #expect(player.position == 0)
+        #expect(engine.isPlaying)
+        #expect(engine.seeks.isEmpty)
+    }
+
+    @Test func closesItsFile() async {
+        await player.open(song)
+        await player.close()
+        #expect(player.status == .noFile)
+        #expect(player.fileName == nil)
+        #expect(engine.openFile == nil)
+    }
+
     // MARK: Several files at once
 
     @Test func playsTheFirstOfSeveralFiles() async {

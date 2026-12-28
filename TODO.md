@@ -15,6 +15,10 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
 - Export the library's entries as JSON, or as XML that matches Apple's
   - **Risk: matching Apple's XML.** Apple may not document it in full, so it would have to be checked against a file that Music.app exported.
 
+- A better way to tell the user which files could not be added or played, and why. For now they are only logged.
+  - Perhaps a `Show Log` menu item that shows the last 24 hours of the log
+    - **Risk: reading the system's log.** A sandboxed app may be able to read back only what it has logged since it was launched. Showing 24 hours may need a log file of the app's own.
+
 ## Version 2.0 - streaming from personal server
 
 - Streaming server
