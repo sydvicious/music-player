@@ -51,7 +51,7 @@ struct DriveTests {
         await until { engine.prepared == ["2.mp3"] }
         disk.disconnected = ["Remote"]
         engine.reachEnd()
-        await until { disk.searches == 2 && list.problem != nil }
+        await until { list.tracks.allSatisfy { $0.problem == .unavailable } && list.problem != nil }
         #expect(
             list.problem
                 == .couldNotOpen(fileName: "2.mp3", reason: reason(for: LibraryError.sourceNotFound)))
@@ -135,7 +135,7 @@ struct DriveTests {
         #expect(list.problem == nil)
     }
 
-    /// There may only be no connection just now, so it is not removed.
+    /// There may only be no connection just now, so it is not unplayable.
     @Test func goesOnPastAFileThatCannotBeDownloaded() async throws {
         await add("Local", "1.mp3")
         await add("Remote", "2.mp3", "3.mp3")
@@ -143,7 +143,8 @@ struct DriveTests {
         engine.reachEnd()
         await until { current == "3.mp3" }
         #expect(list.problem == .couldNotOpen(fileName: "2.mp3", reason: "There is no connection."))
-        #expect(list.tracks.count == 3)
+        await until { list.tracks[1].problem != nil }
+        #expect(list.tracks.map(\.problem) == [nil, .unavailable, nil])
     }
 
     @Test func downloadsTheNextFileWhileOneIsPlaying() async {

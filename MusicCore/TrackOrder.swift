@@ -60,17 +60,31 @@ extension [Library.Track] {
         sortedKeepingTies { comparator.compare($0, $1) }
     }
 
-    /// By folder, in the order that they were opened, and in each by disc, then
-    /// track number, then file name. These must be in the order of their IDs.
+    /// By folder, and in each by disc, then track number, then file name. Folders
+    /// are in the order that they were opened, and those opened together are in the
+    /// order that Finder has them, with a folder before its subfolders.
     func inFolderOrder() -> [Library.Track] {
-        var folders: [[Library.Track]] = []
-        for track in self {
-            if folders.last?.last?.folder == track.folder {
-                folders[folders.count - 1].append(track)
-            } else {
-                folders.append([track])
-            }
+        let byFolder = Dictionary(grouping: self, by: \.folder)
+        // Comparing names as Finder does is slow, so each name is put in its place
+        // once, and after that only the places are compared.
+        let names = Set(byFolder.keys.lazy.flatMap { $0.path.split(separator: "/") }.map(String.init)).sorted {
+            let order = $0.localizedStandardCompare($1)
+            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
         }
+        let places = Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, $0) })
+        let folders = byFolder
+            .map { folder, tracks in
+                (folder: folder, parts: folder.path.split(separator: "/").map { places[String($0)]! }, tracks: tracks)
+            }
+            .sorted { one, other in
+                if one.folder.opened != other.folder.opened { return one.folder.opened < other.folder.opened }
+                for (part, otherPart) in zip(one.parts, other.parts) where part != otherPart {
+                    return part < otherPart
+                }
+                if one.parts.count != other.parts.count { return one.parts.count < other.parts.count }
+                return one.folder.source < other.folder.source
+            }
+            .map(\.tracks)
         return folders.flatMap { folder in
             folder.sortedKeepingTies { one, other in
                 // Most albums have one disc, and many do not say so.

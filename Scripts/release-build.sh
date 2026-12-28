@@ -75,7 +75,7 @@ NEEDS, EVERY RELEASE
   A clean main (no changes, and no untracked files that are not ignored), and a
   "## <version>" heading in CHANGELOG.md for the release. Every test passing:
   Scripts/run-tests-release.sh is run first, and --help there says what it
-  needs, its simulators among them. Its logs are in <output>/tests.
+  needs. Its logs are in <output>/tests.
 
 RESULT
   <releases>/My Music Library <version> (<build>).dmg, holding the stapled app,

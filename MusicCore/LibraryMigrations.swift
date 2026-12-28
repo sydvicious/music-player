@@ -54,4 +54,59 @@ let libraryMigrations = [
     -- In seconds since 1970. Null until the tags have been read.
     ALTER TABLE track ADD COLUMN tags_read_at INTEGER;
     """,
+    """
+    -- The same table, but for two things. A missing track can have the same path
+    -- as another, whose file has taken its place. And it knows what its file was
+    -- like when its tags were read, and what is wrong with it.
+    CREATE TABLE new_track (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id    INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+      -- From the source down. Empty if the source is the file itself.
+      path         TEXT    NOT NULL,
+      name         TEXT    NOT NULL,
+      title        TEXT,
+      artist       TEXT,
+      album        TEXT,
+      album_artist TEXT,
+      genre        TEXT,
+      year         INTEGER,
+      track_number INTEGER,
+      disc_number  INTEGER,
+      -- In seconds.
+      duration     REAL,
+      format       TEXT,
+      -- In seconds since 1970. Null until the tags have been read.
+      tags_read_at INTEGER,
+      -- In bytes, and in seconds since 2001. Null until they are known.
+      size         INTEGER,
+      modified_at  REAL,
+      -- As `TrackProblem` has it, or null if nothing is wrong.
+      problem      TEXT
+    );
+    INSERT INTO new_track (id, source_id, path, name, title, artist, album, album_artist, genre, year,
+        track_number, disc_number, duration, format, tags_read_at)
+      SELECT id, source_id, path, name, title, artist, album, album_artist, genre, year,
+        track_number, disc_number, duration, format, tags_read_at FROM track;
+    -- The last ID that was used, so that it is not used again.
+    DELETE FROM sqlite_sequence WHERE name = 'new_track';
+    INSERT INTO sqlite_sequence (name, seq) SELECT 'new_track', seq FROM sqlite_sequence WHERE name = 'track';
+    DROP TABLE track;
+    ALTER TABLE new_track RENAME TO track;
+    CREATE INDEX track_source ON track (source_id);
+
+    -- Files in a folder that the user removed from the library, so that they are
+    -- not taken for new ones.
+    CREATE TABLE removed_track (
+      source_id   INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+      path        TEXT    NOT NULL,
+      size        INTEGER,
+      modified_at REAL
+    );
+    CREATE INDEX removed_track_source ON removed_track (source_id);
+    """,
+    """
+    -- Protected files, from before they were left out.
+    DELETE FROM track WHERE name LIKE '%.m4p';
+    DELETE FROM source WHERE id NOT IN (SELECT source_id FROM track);
+    """,
 ]

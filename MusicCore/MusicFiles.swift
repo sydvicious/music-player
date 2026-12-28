@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import Synchronization
 import UniformTypeIdentifiers
 import os
 
@@ -50,23 +51,89 @@ public struct MusicSource: Sendable {
 public func findMusic(in urls: [URL], includingSubfolders: Bool) async -> [MusicSource] {
     urls.sorted(by: isBefore).compactMap { url in
         guard isFolder(url) else { return isMusic(url) ? MusicSource(file: url) : nil }
-        let paths = musicPaths(inFolder: url, includingSubfolders: includingSubfolders)
+        let contents = FolderContents(of: url, includingSubfolders: includingSubfolders)
+        let paths = contents?.files.map(\.path) ?? []
         guard !paths.isEmpty else { return nil }
         return MusicSource(url: url, kind: .folder, includesSubfolders: includingSubfolders, paths: paths)
     }
 }
 
-private func musicPaths(inFolder folder: URL, includingSubfolders: Bool) -> [String] {
-    let contents = (try? FileManager.default.contentsOfDirectory(
-        at: folder,
-        includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey, .contentTypeKey],
-        options: .skipsHiddenFiles
-    )) ?? []
-    let sorted = contents.sorted(by: isBefore)
-    let files = sorted.filter(isMusic).map(\.lastPathComponent)
-    guard includingSubfolders else { return files }
-    return files + sorted.filter(isFolder).flatMap { subfolder in
-        musicPaths(inFolder: subfolder, includingSubfolders: true).map { "\(subfolder.lastPathComponent)/\($0)" }
+/// What a file is like from the outside. If this is the same, so is what is in it.
+public struct FileStamp: Hashable, Sendable {
+    /// In bytes.
+    public let size: Int
+    /// When it was last changed, in seconds since 2001.
+    public let modified: TimeInterval
+
+    public init(size: Int, modified: TimeInterval) {
+        self.size = size
+        self.modified = modified
+    }
+
+    init?(size: Int?, modified: TimeInterval?) {
+        guard let size, let modified else { return nil }
+        self.init(size: size, modified: modified)
+    }
+
+    /// Nil if there is nothing there. It does not open the file.
+    init?(_ url: URL) {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        guard let modified = values?.contentModificationDate else { return nil }
+        // A folder has no size.
+        self.init(size: values?.fileSize ?? 0, modified: modified.timeIntervalSinceReferenceDate)
+    }
+}
+
+/// A music file in a folder.
+public struct MusicFile: Sendable {
+    /// Where it is, from the folder down.
+    public let path: String
+    public let stamp: FileStamp
+    var name: String { String(path[(path.lastIndex(of: "/").map(path.index(after:)) ?? path.startIndex)...]) }
+
+    public init(path: String, stamp: FileStamp) {
+        self.path = path
+        self.stamp = stamp
+    }
+}
+
+/// The music in a folder, in the order that `findMusic` has it.
+public struct FolderContents: Sendable {
+    public var files: [MusicFile] = []
+    /// The subfolders that could not be read, so that nothing is known of them.
+    public var unreadable: [String] = []
+
+    public init(files: [MusicFile] = [], unreadable: [String] = []) {
+        self.files = files
+        self.unreadable = unreadable
+    }
+
+    /// Nil if the folder itself cannot be read.
+    init?(of folder: URL, includingSubfolders: Bool) {
+        guard add(folder, at: "", includingSubfolders) else { return nil }
+    }
+
+    func isUnreadable(_ path: String) -> Bool { unreadable.contains { path.hasPrefix("\($0)/") } }
+
+    private mutating func add(_ folder: URL, at place: String, _ includingSubfolders: Bool) -> Bool {
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [
+                .isDirectoryKey, .isPackageKey, .contentTypeKey, .fileSizeKey, .contentModificationDateKey,
+            ],
+            options: .skipsHiddenFiles
+        ) else { return false }
+        let sorted = contents.sorted(by: isBefore)
+        for file in sorted where isMusic(file) {
+            guard let stamp = FileStamp(file) else { continue }
+            files.append(MusicFile(path: place + file.lastPathComponent, stamp: stamp))
+        }
+        guard includingSubfolders else { return true }
+        for subfolder in sorted where isFolder(subfolder) {
+            let path = place + subfolder.lastPathComponent
+            if !add(subfolder, at: "\(path)/", true) { unreadable.append(path) }
+        }
+        return true
     }
 }
 
@@ -80,11 +147,25 @@ private func isFolder(_ url: URL) -> Bool {
     return values?.isDirectory == true && values?.isPackage != true
 }
 
+/// Tells which files have come up before, so that each is logged once and not at
+/// every check.
+final class SeenFiles: Sendable {
+    private let paths = Mutex<Set<String>>([])
+
+    func isNew(_ url: URL) -> Bool {
+        paths.withLock { $0.insert(url.path(percentEncoded: false)).inserted }
+    }
+}
+
+private let protectedFiles = SeenFiles()
+
 private func isMusic(_ url: URL) -> Bool {
     let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentTypeKey])
     guard values?.isDirectory == false, let type = values?.contentType, type.conforms(to: .audio) else { return false }
     guard !type.conforms(to: .appleProtectedMPEG4Audio) else {
-        log.notice("Left out a protected file: \(url.path(percentEncoded: false), privacy: .public)")
+        if protectedFiles.isNew(url) {
+            log.notice("Left out a protected file: \(url.path(percentEncoded: false), privacy: .public)")
+        }
         return false
     }
     return true

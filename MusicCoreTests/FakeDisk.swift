@@ -26,6 +26,12 @@ final class FakeDisk: Disk {
     var inCloud: Set<String> = []
     /// The names of files in the cloud that cannot be downloaded.
     var cannotDownload: Set<String> = []
+    /// The drives that are on a network or in the cloud.
+    var isRemote: Set<String> = []
+    /// How many times each drive has been checked.
+    private(set) var checks: [String: Int] = [:]
+    private var files: [String: [MusicFile]] = [:]
+    private var lastSize = 0
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
     var isWaiting: Bool { !waiting.isEmpty }
@@ -40,6 +46,35 @@ final class FakeDisk: Disk {
         for one in waiting { one.resume() }
     }
 
+    /// Sets what is on a drive. A file that was there already is as it was.
+    func put(_ paths: [String], on drive: String) {
+        files[drive] = paths.map { path in
+            if let file = files[drive]?.first(where: { $0.path == path }) { return file }
+            lastSize += 1
+            return MusicFile(path: path, stamp: FileStamp(size: lastSize, modified: 0))
+        }
+    }
+
+    func rename(_ path: String, to newPath: String, on drive: String) {
+        files[drive] = files[drive]?.map { $0.path == path ? MusicFile(path: newPath, stamp: $0.stamp) : $0 }
+    }
+
+    func contents(of folder: URL, includingSubfolders: Bool) async -> FolderContents? {
+        let drive = drive(of: folder)
+        checks[drive, default: 0] += 1
+        await wait(for: drive)
+        return disconnected.contains(drive) ? nil : files[drive].map { FolderContents(files: $0) }
+    }
+
+    func stamp(of url: URL) async -> FileStamp? {
+        let drive = drive(of: url)
+        guard !disconnected.contains(drive) else { return nil }
+        return files[drive]?.first { $0.name == url.lastPathComponent }?.stamp ?? FileStamp(size: 0, modified: 0)
+    }
+
+    func isConnected(_ url: URL) async -> Bool { !disconnected.contains(drive(of: url)) }
+    func isLocal(_ url: URL) async -> Bool { !isRemote.contains(drive(of: url)) }
+
     func canRead(_ url: URL) async -> Bool {
         let drive = drive(of: url)
         await wait(for: drive)
@@ -47,7 +82,8 @@ final class FakeDisk: Disk {
     }
 
     func isDownloaded(_ url: URL) async -> Bool {
-        !disconnected.contains(drive(of: url)) && !inCloud.contains(url.lastPathComponent)
+        let name = url.lastPathComponent
+        return !disconnected.contains(drive(of: url)) && !inCloud.contains(name) && !cannotDownload.contains(name)
     }
 
     func bookmark(for url: URL) async throws -> Data {

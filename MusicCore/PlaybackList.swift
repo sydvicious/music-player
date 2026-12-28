@@ -5,13 +5,16 @@
 
 import Foundation
 import Observation
+import os
+
+private let log = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "library")
 
 /// The library's tracks, as a window shows them, and the player that plays them
 /// in order. Playback goes on past a track that cannot be played, and stops
 /// after the last one.
 ///
-/// A track that turns out not to be playable is removed from the library. One
-/// whose file cannot be found is not, since its drive may only be disconnected.
+/// A track that turns out not to be playable, or whose file is gone or cannot be
+/// reached, is marked, and skipped for as long as it is.
 @MainActor
 @Observable
 public final class PlaybackList {
@@ -37,9 +40,18 @@ public final class PlaybackList {
     public var problem: PlaybackProblem? { ownProblem ?? player.problem }
     public var canPlayOrPause: Bool { player.canPlayOrPause || !tracks.isEmpty }
 
+    /// What to ask about once everything has been checked at launch.
+    public private(set) var launchQuestion: TroubledTracks?
+    @ObservationIgnored private var hasAsked = false
+    @ObservationIgnored private var launchChecksLeft = 0
+
     @ObservationIgnored private let library: Library
     /// The same tracks, in the order that they were added.
-    @ObservationIgnored private var added: [Library.Track] = []
+    @ObservationIgnored private var added: [Library.Track] = [] {
+        didSet { version += 1 }
+    }
+    /// Tells a copy of the library from one that is out of date.
+    @ObservationIgnored private var version = 0
     /// The tracks whose tags are being read.
     @ObservationIgnored private var reading: Set<Library.Track.ID> = []
     private var openID: Library.Track.ID?
@@ -61,8 +73,8 @@ public final class PlaybackList {
             self.openID = nil
             next = nil
             let following = tracks.drop { $0.id != openID }.dropFirst()
-            Task { await self.removeUnlessMissing([(openID, url)]) }
-            return { await self.playFirst(of: Array(following), afterProblem: true) }
+            Task { await self.markRefused([(openID, url)]) }
+            return { await self.playFirst(of: self.playable(following), afterProblem: true) }
         }
     }
 
@@ -123,7 +135,8 @@ public final class PlaybackList {
     /// none, what was playing carries on.
     public func play(_ id: Library.Track.ID) async {
         guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
-        await playFirst(of: Array(tracks[index...]))
+        // This one is tried whatever is wrong with it, since it may work by now.
+        await playFirst(of: [tracks[index]] + playable(tracks[(index + 1)...]))
     }
 
     /// Pauses or plays. With nothing open, it plays from the top.
@@ -131,7 +144,9 @@ public final class PlaybackList {
         if player.canPlayOrPause {
             await player.togglePlayPause()
         } else {
-            await playFirst(of: tracks)
+            // If nothing is playable, trying says why.
+            let playable = playable(tracks[...])
+            await playFirst(of: playable.isEmpty ? tracks : playable)
         }
     }
 
@@ -166,9 +181,12 @@ public final class PlaybackList {
         }
     }
 
-    /// Reads the tags of these tracks, if they have not been read.
-    private func readTagsInBackground(of ids: Set<Library.Track.ID>) {
-        let ids = added.filter { ids.contains($0.id) && $0.tags == nil && !reading.contains($0.id) }.map(\.id)
+    /// Reads the tags of these tracks, if they have not been read, or again if
+    /// their files have changed.
+    private func readTagsInBackground(of ids: Set<Library.Track.ID>, again: Bool = false) {
+        guard !ids.isEmpty else { return }
+        let ids = added.filter { ids.contains($0.id) && (again || $0.tags == nil) && !reading.contains($0.id) }
+            .map(\.id)
         guard !ids.isEmpty else { return }
         reading.formUnion(ids)
         Task {
@@ -197,13 +215,17 @@ public final class PlaybackList {
 
     private func playNext() async {
         guard let index = tracks.firstIndex(where: { $0.id == openID }) else { return }
-        await playFirst(of: Array(tracks[(index + 1)...]))
+        await playFirst(of: playable(tracks[(index + 1)...]))
+    }
+
+    private func playable(_ tracks: ArraySlice<Library.Track>) -> [Library.Track] {
+        tracks.filter { $0.problem == nil }
     }
 
     /// Plays the first of these tracks that can be opened. There is one alert,
     /// for the first that cannot be, and none if there has just been a problem.
     private func playFirst(of candidates: [Library.Track], afterProblem: Bool = false) async {
-        var refused: [(Library.Track.ID, URL)] = []
+        var refused: [(Library.Track.ID, URL?)] = []
         await player.open(
             candidates.map { [library] track in
                 Player.Candidate(name: track.name) { try await library.url(of: track.id) }
@@ -215,14 +237,15 @@ public final class PlaybackList {
         prepareNext()
         // It may only just have been downloaded.
         if let openID { readTagsInBackground(of: [openID]) }
-        await removeUnlessMissing(refused)
+        if let openID, added.contains(where: { $0.id == openID && $0.problem != nil }) { await mark(openID, nil) }
+        await markRefused(refused)
     }
 
     /// Downloads and loads the track after the open one, for the engine to go
     /// straight on to. If that does not work, nothing is said until it is time to
     /// play it.
     private func prepareNext() {
-        let following = tracks.drop { $0.id != openID }.dropFirst().first
+        let following = tracks.drop { $0.id != openID }.dropFirst().first { $0.problem == nil }
         guard following?.id != next?.id else { return }
         next?.preparing.cancel()
         guard let following else {
@@ -238,11 +261,128 @@ public final class PlaybackList {
         })
     }
 
-    /// Removes tracks that could not be played, if their files are there.
-    private func removeUnlessMissing(_ unplayable: [(id: Library.Track.ID, url: URL)]) async {
-        var ids: Set<Library.Track.ID> = []
-        for track in unplayable where await library.canRead(track.url) { ids.insert(track.id) }
-        if !ids.isEmpty { await remove(ids) }
+    // MARK: Missing and unplayable tracks
+
+    /// Marks tracks that could not be opened or played. If a file is not there, its
+    /// source is checked, to tell a missing file from a disconnected drive.
+    private func markRefused(_ refused: [(id: Library.Track.ID, url: URL?)]) async {
+        var sources: Set<Int64> = []
+        for track in refused {
+            if let problem = await library.problem(with: track.id, at: track.url) {
+                await mark(track.id, problem)
+            } else if let source = try? await library.source(of: track.id) {
+                sources.insert(source)
+            }
+        }
+        await check(Array(sources))
+    }
+
+    private func mark(_ id: Library.Track.ID, _ problem: TrackProblem?) async {
+        await useLibrary {
+            try await library.mark(id, problem)
+            guard let index = added.firstIndex(where: { $0.id == id }) else { return }
+            added[index].problem = problem
+            arrange()
+        }
+    }
+
+    /// Removes every track with one of these problems.
+    public func removeTracks(with problems: Set<TrackProblem>) async {
+        launchQuestion = nil
+        await remove(Set(added.filter { $0.problem.map(problems.contains) ?? false }.map(\.id)))
+    }
+
+    public func dismissLaunchQuestion() { launchQuestion = nil }
+
+    // MARK: Keeping up to date
+
+    /// Checks every source, and then goes on checking those on local drives every
+    /// minute and the others every 10 minutes, until its task is canceled. Once
+    /// everything has been checked, it asks about what is wrong.
+    public func keepUpToDate(clock: any Clock<Duration> = ContinuousClock()) async {
+        launchChecksLeft = 2
+        async let local: Void = keepChecking(local: true, every: .seconds(60), clock)
+        async let others: Void = keepChecking(local: false, every: .seconds(600), clock)
+        _ = await (local, others)
+    }
+
+    private func keepChecking(local: Bool, every interval: Duration, _ clock: any Clock<Duration>) async {
+        await checkSources(local: local)
+        launchChecksLeft -= 1
+        if launchChecksLeft == 0 { askAboutTroubledTracks() }
+        while (try? await clock.sleep(for: interval)) != nil { await checkSources(local: local) }
+    }
+
+    private func askAboutTroubledTracks() {
+        guard !hasAsked, !Task.isCancelled else { return }
+        hasAsked = true
+        let count = { (problem: TrackProblem) in self.added.count { $0.problem == problem } }
+        let tracks = TroubledTracks(missing: count(.missing), unplayable: count(.unplayable))
+        if tracks.missing + tracks.unplayable > 0 { launchQuestion = tracks }
+    }
+
+    /// Checks every source, or only those on local drives, or only the others.
+    func checkSources(local: Bool? = nil) async {
+        await useLibrary { await check(try await library.sources(local: local)) }
+    }
+
+    private func check(_ sources: [Int64]) async {
+        await withTaskGroup(of: Library.Check?.self) { group in
+            var left = sources[...]
+            func checkNext() {
+                guard let source = left.popFirst() else { return }
+                group.addTask { [library] in
+                    do {
+                        return try await library.check(source)
+                    } catch {
+                        log.error("Could not check source \(source): \(error, privacy: .public)")
+                        return nil
+                    }
+                }
+            }
+            // One on a slow drive must not hold up the rest for long.
+            for _ in 0..<8 { checkNext() }
+            // Many small changes are shown together, since each time takes a while
+            // in a large library.
+            var isChanged = false
+            var toRead: Set<Library.Track.ID> = []
+            var shown: ContinuousClock.Instant?
+            for await check in group {
+                checkNext()
+                guard let check else { continue }
+                isChanged = isChanged || check.isChanged
+                toRead.formUnion(check.toRead)
+                guard isChanged || !toRead.isEmpty else { continue }
+                if shown.map({ .now - $0 > .seconds(1) }) ?? true {
+                    await show(isChanged, toRead)
+                    (isChanged, toRead, shown) = (false, [], .now)
+                }
+            }
+            await show(isChanged, toRead)
+        }
+    }
+
+    private func show(_ isChanged: Bool, _ toRead: Set<Library.Track.ID>) async {
+        if isChanged { await reload() }
+        readTagsInBackground(of: toRead, again: true)
+    }
+
+    /// Takes over what the library has now.
+    private func reload() async {
+        await useLibrary {
+            var (tracks, before): ([Library.Track], Int)
+            repeat {
+                before = version
+                tracks = try await library.tracks()
+            } while before != version
+            // What was got ready may be somewhere else now.
+            if let id = next?.id, added.first(where: { $0.id == id })?.name != tracks.first(where: { $0.id == id })?.name {
+                next?.preparing.cancel()
+                next = nil
+            }
+            added = tracks
+            arrange()
+        }
     }
 
     private func useLibrary(_ body: () async throws -> Void) async {

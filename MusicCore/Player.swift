@@ -92,14 +92,14 @@ public final class Player {
     /// - Parameters:
     ///   - afterProblem: True if a problem led to this, so that it is not followed
     ///     by another.
-    ///   - refused: Called with the index and place of each file that was found
-    ///     and could not be opened.
+    ///   - refused: Called with the index of each file that could not be opened,
+    ///     and its place, if it was found.
     ///   - opened: Called with the index of the file that was opened, at the
     ///     moment that it takes the place of the one before it.
     public func open(
         _ candidates: [Candidate],
         afterProblem: Bool = false,
-        refused: (Int, URL) -> Void = { _, _ in },
+        refused: (Int, URL?) -> Void = { _, _ in },
         opened: (Int) -> Void = { _ in }
     ) async {
         guard !candidates.isEmpty else { return }
@@ -131,7 +131,7 @@ public final class Player {
             case .failure(let error):
                 let place = url?.path(percentEncoded: false) ?? candidate.name
                 log.error("Could not open \(place, privacy: .public): \(error, privacy: .public)")
-                if let url { refused(index, url) }
+                refused(index, url)
                 if !hasReported {
                     hasReported = true
                     problem = .couldNotOpen(fileName: candidate.name, reason: reason(for: error))

@@ -16,6 +16,15 @@ public protocol Disk: Sendable {
     /// Gets a file that is in the cloud onto this device, if it is not here yet,
     /// and gives back where it is. This can take as long as the download does.
     func download(_ url: URL) async throws -> URL
+    /// The music in a folder, or nil if the folder cannot be read.
+    func contents(of folder: URL, includingSubfolders: Bool) async -> FolderContents?
+    /// What a file or folder is like from the outside, or nil if it is not there.
+    func stamp(of url: URL) async -> FileStamp?
+    /// Whether the drive that this is, or was, on is connected.
+    func isConnected(_ url: URL) async -> Bool
+    /// Whether this is on a drive of this device's own or one plugged into it, and
+    /// not on a network or in the cloud. If there is no telling, it is.
+    func isLocal(_ url: URL) async -> Bool
     /// Makes what finds a file or folder again later, even if it has moved.
     func bookmark(for url: URL) async throws -> Data
     /// Finds what a bookmark was made for. It is stale if a new one is needed.
@@ -63,7 +72,39 @@ public struct SystemDisk: Disk {
         var isStale = false
         let url = try URL(
             resolvingBookmarkData: bookmark, options: resolutionOptions, bookmarkDataIsStale: &isStale)
+        // A bookmark goes on finding what has been thrown away.
+        guard url.pathComponents.allSatisfy({ $0 != ".Trash" && $0 != ".Trashes" }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
         return (url, isStale)
+    }
+
+    @concurrent
+    public func contents(of folder: URL, includingSubfolders: Bool) async -> FolderContents? {
+        FolderContents(of: folder, includingSubfolders: includingSubfolders)
+    }
+
+    @concurrent
+    public func stamp(of url: URL) async -> FileStamp? {
+        // A URL can remember what it was told before.
+        FileStamp(URL(filePath: url.path(percentEncoded: false)))
+    }
+
+    @concurrent
+    public func isConnected(_ url: URL) async -> Bool {
+        let parts = url.pathComponents
+        guard parts.count > 2, parts[1] == "Volumes" else { return true }
+        let drives = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil) ?? []
+        return drives.contains { $0.pathComponents.prefix(3) == parts.prefix(3) }
+    }
+
+    @concurrent
+    public func isLocal(_ url: URL) async -> Bool {
+        let path = url.path(percentEncoded: false)
+        // Where macOS keeps iCloud Drive, and every other cloud drive.
+        if path.contains("/Library/Mobile Documents/") || path.contains("/Library/CloudStorage/") { return false }
+        let values = try? url.resourceValues(forKeys: [.volumeIsLocalKey, .isUbiquitousItemKey])
+        return values?.volumeIsLocal != false && values?.isUbiquitousItem != true
     }
 }
 

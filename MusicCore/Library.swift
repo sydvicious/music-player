@@ -19,13 +19,26 @@ public actor Library {
         public let name: String
         /// Nil until they have been read.
         public internal(set) var tags: Tags?
-        /// The same for tracks that are listed together, since they are in one
-        /// folder and were opened together.
-        let folder: String
+        /// What is wrong with it, if anything.
+        public internal(set) var problem: TrackProblem?
+        let folder: Folder
 
         /// What to call it: the name of its file, if it has no title.
         public var title: String { tags?.title ?? name }
     }
+
+    /// Tracks are listed together if they are in one folder and were opened
+    /// together.
+    struct Folder: Hashable, Sendable {
+        /// Which was opened first.
+        let opened: Int64
+        let path: String
+        /// The source, if that is a folder.
+        let source: Int64
+    }
+
+    /// Thrown when a source is no longer on a drive that is connected.
+    struct SourceGone: Error {}
 
     /// Where a source is now, and the permission to read it.
     private struct Root {
@@ -34,7 +47,7 @@ public actor Library {
     }
 
     private let file: URL?
-    private let disk: any Disk
+    let disk: any Disk
     private let readTags: TagReader?
     private let queue: TaskQueue
     private var openDatabase: Database?
@@ -65,18 +78,24 @@ public actor Library {
     private func tracks(after id: Track.ID) throws -> [Track] {
         try database().rows("""
             SELECT track.id, name, tags_read_at IS NOT NULL, title, artist, album, album_artist, genre, year,
-              track_number, disc_number, duration, format, kind, locator, path, opened_with, source_id
+              track_number, disc_number, duration, format, kind, locator, path, opened_with, source_id, problem
             FROM track JOIN source ON source.id = source_id WHERE track.id > ? ORDER BY track.id
             """, [.int(id)]) { row in
             let isFile = row.text(13) == MusicSource.Kind.file.rawValue
-            let place = (row.text(isFile ? 14 : 15) ?? "") as NSString
+            let locator = (row.text(14) ?? "") as NSString
+            let place = isFile ? locator : locator.appendingPathComponent(row.text(15) ?? "") as NSString
+            // As it comes from Foundation, a string is many times slower to compare.
+            var path = place.deletingLastPathComponent
+            path.makeContiguousUTF8()
             return Track(
                 id: row.int(0), name: row.text(1) ?? "",
                 tags: row.int(2) == 0 ? nil : Tags(
                     title: row.text(3), artist: row.text(4), album: row.text(5), albumArtist: row.text(6),
                     genre: row.text(7), year: row.optionalInt(8), trackNumber: row.optionalInt(9),
                     discNumber: row.optionalInt(10), duration: row.double(11), format: row.text(12)),
-                folder: "\(isFile ? "files" : "folder") \(row.int(isFile ? 16 : 17)) \(place.deletingLastPathComponent)")
+                problem: row.text(18).flatMap(TrackProblem.init),
+                folder: Folder(
+                    opened: row.int(16), path: path, source: isFile ? 0 : row.int(17)))
         }
     }
 
@@ -115,12 +134,18 @@ public actor Library {
         return try tracks(after: last)
     }
 
-    /// Takes tracks out of the library, and leaves their files alone. A source
-    /// with no tracks left goes too.
+    /// Takes tracks out of the library, and leaves their files alone. They stay
+    /// out when their folder is checked. A source with no tracks left goes too.
     public func remove(_ ids: Set<Track.ID>) throws {
         let database = try database()
         try database.transaction {
-            for id in ids { try database.run("DELETE FROM track WHERE id = ?", [.int(id)]) }
+            for id in ids {
+                try database.run("""
+                    INSERT INTO removed_track (source_id, path, size, modified_at)
+                      SELECT source_id, path, size, modified_at FROM track WHERE id = ?
+                    """, [.int(id)])
+                try database.run("DELETE FROM track WHERE id = ?", [.int(id)])
+            }
             try database.run("DELETE FROM source WHERE id NOT IN (SELECT source_id FROM track)")
         }
         let left = Set(try database.rows("SELECT id FROM source") { $0.int(0) })
@@ -140,7 +165,12 @@ public actor Library {
             (source: $0.int(0), path: $0.text(1) ?? "")
         }
         guard let track = found.first else { throw LibraryError.trackNotFound }
-        let root = try await root(of: track.source)
+        let root: URL
+        do {
+            root = try await self.root(of: track.source)
+        } catch is SourceGone {
+            throw LibraryError.sourceNotFound
+        }
         return track.path.isEmpty ? root : root.appending(path: track.path)
     }
 
@@ -154,9 +184,9 @@ public actor Library {
     public nonisolated func readTags(of ids: [Track.ID]) -> AsyncStream<[Track.ID: Tags]> {
         AsyncStream { batches in
             let reading = Task {
-                var batch: [Track.ID: Tags] = [:]
+                var batch: [Track.ID: FileTags] = [:]
                 // With no ID, it is time for the next batch.
-                await withTaskGroup(of: (id: Track.ID?, tags: Tags?).self) { group in
+                await withTaskGroup(of: (id: Track.ID?, tags: FileTags?).self) { group in
                     func waitForBatch() {
                         group.addTask {
                             try? await Task.sleep(for: .milliseconds(500))
@@ -165,6 +195,7 @@ public actor Library {
                     }
                     var left = ids[...]
                     var unread = ids.count
+                    guard unread > 0 else { return }
                     waitForBatch()
                     // The queue decides how many are read at once. This only keeps
                     // it from having to hold a whole library.
@@ -179,7 +210,7 @@ public actor Library {
                         } else {
                             if !batch.isEmpty {
                                 await save(batch)
-                                batches.yield(batch)
+                                batches.yield(batch.mapValues(\.tags))
                                 batch = [:]
                             }
                             waitForBatch()
@@ -189,7 +220,7 @@ public actor Library {
                 }
                 if !batch.isEmpty {
                     await save(batch)
-                    batches.yield(batch)
+                    batches.yield(batch.mapValues(\.tags))
                 }
                 batches.finish()
             }
@@ -197,34 +228,44 @@ public actor Library {
         }
     }
 
-    private func tags(of id: Track.ID) async -> Tags? {
+    /// The tags of a file, and what the file was like just before they were read.
+    private struct FileTags {
+        var tags: Tags
+        let stamp: FileStamp?
+    }
+
+    private func tags(of id: Track.ID) async -> FileTags? {
         guard let readTags, !Task.isCancelled, let url = try? await place(of: id), await disk.isDownloaded(url) else {
             return nil
         }
+        let stamp = await disk.stamp(of: url)
         do {
-            return try await queue.run(.background) { try await readTags(url) }
+            return FileTags(tags: try await queue.run(.background) { try await readTags(url) }, stamp: stamp)
         } catch {
             guard !Task.isCancelled, await disk.isDownloaded(url) else { return nil }
             log.error("Could not read the tags of \(url.path(percentEncoded: false), privacy: .public): \(error, privacy: .public)")
-            return Tags()
+            return FileTags(tags: Tags(), stamp: stamp)
         }
     }
 
-    private func save(_ tags: [Track.ID: Tags]) {
+    private func save(_ batch: [Track.ID: FileTags]) {
         func text(_ value: String?) -> Database.Value { value.map { .text($0) } ?? .null }
         func int(_ value: Int?) -> Database.Value { value.map { .int(Int64($0)) } ?? .null }
         do {
             let database = try database()
             try database.transaction {
-                for (id, tags) in tags {
+                for (id, file) in batch {
+                    let tags = file.tags
                     try database.run("""
                         UPDATE track SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?, year = ?,
-                          track_number = ?, disc_number = ?, duration = ?, format = ?, tags_read_at = ? WHERE id = ?
+                          track_number = ?, disc_number = ?, duration = ?, format = ?, tags_read_at = ?,
+                          size = coalesce(?, size), modified_at = coalesce(?, modified_at) WHERE id = ?
                         """, [
                             text(tags.title), text(tags.artist), text(tags.album), text(tags.albumArtist),
                             text(tags.genre), int(tags.year), int(tags.trackNumber), int(tags.discNumber),
                             tags.duration.map { .double($0) } ?? .null, text(tags.format),
-                            .int(Int64(Date.now.timeIntervalSince1970)), .int(id),
+                            .int(Int64(Date.now.timeIntervalSince1970)), int(file.stamp?.size),
+                            file.stamp.map { .double($0.modified) } ?? .null, .int(id),
                         ])
                 }
             }
@@ -234,7 +275,8 @@ public actor Library {
         }
     }
 
-    private func root(of id: Int64) async throws -> URL {
+    /// Where a source is now.
+    func root(of id: Int64) async throws -> URL {
         if let root = roots[id], await disk.canRead(root.url) { return root.url }
         let database = try database()
         let found = try database.rows("SELECT locator, bookmark FROM source WHERE id = ?", [.int(id)]) {
@@ -248,6 +290,8 @@ public actor Library {
             (url, isStale) = try await disk.resolve(bookmark)
         } catch {
             log.error("Could not find \(source.path, privacy: .public): \(error, privacy: .public)")
+            let isGone = [.fileNoSuchFile, .fileReadNoSuchFile].contains((error as? CocoaError)?.code)
+            if isGone, await disk.isConnected(URL(filePath: source.path)) { throw SourceGone() }
             throw LibraryError.sourceNotFound
         }
         let root = Root(url: url, access: FileAccess(url))
@@ -262,9 +306,17 @@ public actor Library {
         return url
     }
 
-    /// Whether a file is there. One that is not may be on a drive that is only
-    /// disconnected.
-    func canRead(_ url: URL) async -> Bool { await disk.canRead(url) }
+    /// What is wrong with a track that could not be opened or played, or nil if
+    /// its source has to be checked to tell.
+    /// - Parameter url: Its file, if the engine was given it.
+    func problem(with id: Track.ID, at url: URL?) async -> TrackProblem? {
+        guard let file = if let url { url } else { try? await place(of: id) }, await disk.canRead(file) else {
+            return nil
+        }
+        guard await disk.isDownloaded(file) else { return .unavailable }
+        // Without having been tried, it cannot be called unplayable.
+        return url == nil ? nil : .unplayable
+    }
 
     private func bookmark(of url: URL) async -> Database.Value {
         do {
@@ -275,7 +327,7 @@ public actor Library {
         }
     }
 
-    private func database() throws -> Database {
+    func database() throws -> Database {
         if let openDatabase { return openDatabase }
         if let file {
             try FileManager.default.createDirectory(

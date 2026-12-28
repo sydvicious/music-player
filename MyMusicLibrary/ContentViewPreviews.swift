@@ -12,11 +12,12 @@ import SwiftUI
 #Preview("Paused") { PlayerPreview(state: .paused) }
 #Preview("Could not open") { PlayerPreview(state: .couldNotOpen) }
 #Preview("Could not play") { PlayerPreview(state: .couldNotPlay) }
+#Preview("Missing track") { PlayerPreview(state: .missing) }
 
 /// The player's window, brought to a state in the way that the app gets there.
 struct PlayerPreview: View {
     nonisolated enum State {
-        case noFile, playing, paused, couldNotOpen, couldNotPlay
+        case noFile, playing, paused, couldNotOpen, couldNotPlay, missing
     }
 
     private let state: State
@@ -28,7 +29,7 @@ struct PlayerPreview: View {
         _list = SwiftUI.State(
             initialValue: PlaybackList(
                 player: Player(engine: PreviewEngine(state: state)),
-                library: Library(file: nil, disk: PreviewDisk(), readTags: { previewTags[$0.lastPathComponent] ?? Tags() })))
+                library: Library(file: nil, disk: PreviewDisk(missing: state == .missing ? missingFile : nil), readTags: { previewTags[$0.lastPathComponent] ?? Tags() })))
     }
 
     var body: some View {
@@ -45,6 +46,8 @@ struct PlayerPreview: View {
     }
 }
 
+private nonisolated let missingFile = "02 Salvation is Created.mp3"
+
 private nonisolated let previewTags = [
     "03 The Nutcracker - Trepak.mp3": Tags(
         title: "Trepak", artist: "Philadelphia Orchestra", album: "The Nutcracker", albumArtist: "Eugene Ormandy",
@@ -54,9 +57,15 @@ private nonisolated let previewTags = [
         format: "Apple Lossless"),
 ]
 
-/// Has every file, and none of them is real.
+/// Has every file but the missing one, and none of them is real.
 private nonisolated struct PreviewDisk: Disk {
-    func canRead(_ url: URL) async -> Bool { true }
+    let missing: String?
+
+    func canRead(_ url: URL) async -> Bool { url.lastPathComponent != missing }
+    func contents(of folder: URL, includingSubfolders: Bool) async -> FolderContents? { nil }
+    func stamp(of url: URL) async -> FileStamp? { await canRead(url) ? FileStamp(size: 1, modified: 0) : nil }
+    func isConnected(_ url: URL) async -> Bool { true }
+    func isLocal(_ url: URL) async -> Bool { true }
     func isDownloaded(_ url: URL) async -> Bool { true }
     func download(_ url: URL) async throws -> URL { url }
     func bookmark(for url: URL) async throws -> Data { Data() }
@@ -73,7 +82,9 @@ private nonisolated struct PreviewEngine: PlaybackEngine {
     let state: PlayerPreview.State
 
     func open(_ url: URL) async throws -> PlayableFile {
-        guard state != .couldNotOpen else { throw CannotOpen() }
+        guard state != .couldNotOpen, state != .missing || url.lastPathComponent != missingFile else {
+            throw CannotOpen()
+        }
         let (events, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
         if state == .couldNotPlay {
             continuation.yield(.failed(reason: "The disk that it is on was disconnected."))

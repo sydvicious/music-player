@@ -28,6 +28,7 @@ struct PlaybackListTests {
     }
 
     private var names: [String] { list.tracks.map(\.name) }
+    private var unplayable: [String] { list.tracks.filter { $0.problem == .unplayable }.map(\.name) }
     private var current: String? { list.tracks.first { $0.id == list.currentID }?.name }
 
     private func id(_ name: String) throws -> Library.Track.ID {
@@ -215,11 +216,11 @@ struct PlaybackListTests {
         engine.refuses = ["B.mp3"]
         await add("A", "B", "C")
         engine.reachEnd()
-        await until { current == "C.mp3" && names.count == 2 }
+        await until { current == "C.mp3" && unplayable == ["B.mp3"] }
         #expect(player.status == .playing)
         #expect(list.problem == problemWithB)
-        #expect(names == ["A.mp3", "C.mp3"])
-        #expect(try await saved() == ["A.mp3", "C.mp3"])
+        #expect(names == ["A.mp3", "B.mp3", "C.mp3"])
+        #expect(try await library.tracks().map(\.problem) == [nil, .unplayable, nil])
     }
 
     @Test func goesOnPastAChosenTrackThatCannotBeOpened() async throws {
@@ -229,7 +230,7 @@ struct PlaybackListTests {
         #expect(list.problem == problemWithB)
         #expect(current == "C.mp3")
         #expect(player.status == .playing)
-        #expect(names == ["A.mp3", "C.mp3"])
+        #expect(unplayable == ["B.mp3"])
     }
 
     @Test func keepsPlayingWhenNoneAreLeftAfterAChosenTrack() async throws {
@@ -239,46 +240,45 @@ struct PlaybackListTests {
         #expect(list.problem == problemWithB)
         #expect(current == "A.mp3")
         #expect(player.status == .playing)
-        #expect(names == ["A.mp3"])
+        #expect(unplayable == ["B.mp3"])
     }
 
     @Test func stopsWhenNoneThatAreLeftCanBeOpened() async throws {
         engine.refuses = ["B.mp3", "C.mp3"]
         await add("A", "B", "C")
         engine.reachEnd()
-        await until { names == ["A.mp3"] }
+        await until { unplayable == ["B.mp3", "C.mp3"] }
         #expect(list.problem == problemWithB)
         #expect(current == "A.mp3")
         #expect(player.status == .paused)
     }
 
-    /// Its drive may only be disconnected.
-    @Test func keepsATrackWhoseFileIsMissing() async throws {
+    @Test func marksATrackWhoseFileIsMissing() async throws {
         engine.refuses = ["B.mp3"]
         await add("A", "B", "C")
         try delete("B")
         await list.play(try id("B"))
         #expect(list.problem != nil)
         #expect(current == "C.mp3")
-        #expect(names == ["A.mp3", "B.mp3", "C.mp3"])
-        #expect(try await saved().count == 3)
+        #expect(list.tracks.map(\.problem) == [nil, .missing, nil])
+        #expect(try await library.tracks().map(\.problem) == [nil, .missing, nil])
     }
 
     @Test func goesOnPastATrackThatFailsWhilePlaying() async throws {
         await add("A", "B")
         engine.send(.failed(reason: "It is damaged."))
-        await until { current == "B.mp3" && names == ["B.mp3"] }
+        await until { current == "B.mp3" && unplayable == ["A.mp3"] }
         #expect(player.status == .playing)
         #expect(engine.isPlaying)
         #expect(list.problem == .couldNotPlay(fileName: "A.mp3", reason: "It is damaged."))
-        #expect(try await saved() == ["B.mp3"])
+        #expect(names == ["A.mp3", "B.mp3"])
     }
 
     @Test func stopsWhenTheLastTrackFailsWhilePlaying() async throws {
         await add("A", "B")
         await list.play(try id("B"))
         engine.send(.failed(reason: "It is damaged."))
-        await until { names == ["A.mp3"] }
+        await until { unplayable == ["B.mp3"] }
         #expect(list.currentID == nil)
         #expect(player.status == .noFilePlaying)
         #expect(engine.openFile == nil)
@@ -305,7 +305,7 @@ struct PlaybackListTests {
         let choosing = Task { await list.play(chosen) }
         await until { engine.isHolding("C.mp3") }
         engine.send(.failed(reason: "It is damaged."))
-        await until { names == ["B.mp3", "C.mp3"] }
+        await until { unplayable == ["A.mp3"] }
         engine.finishOpening("C.mp3")
         await choosing.value
         #expect(current == "C.mp3")

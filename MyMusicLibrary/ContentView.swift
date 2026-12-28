@@ -27,6 +27,7 @@ struct ContentView: View {
         .task {
             await list.load()
             openIfEmpty()
+            await list.keepUpToDate()
         }
         .dropDestination(for: URL.self) { urls, _ in
             // A link dragged from a web page is a URL too.
@@ -47,6 +48,7 @@ struct ContentView: View {
         } message: {
             if let reason = list.problem?.reason, !reason.isEmpty { Text(reason) }
         }
+        .background { LaunchQuestion(list: list) }
     }
 
     /// Not if the library could not be read, since it may not be empty.
@@ -62,9 +64,9 @@ struct ContentView: View {
         ) {
             // In words, so that nothing depends on a color or an icon alone.
             TableColumn("Status") { track in
-                Text(track.id == list.currentID ? list.player.status.words : "")
+                Text(track.id == list.currentID ? list.player.status.words : track.problem?.words ?? "")
             }
-            .width(60)
+            .width(75)
             .customizationID("status")
             .disabledCustomizationBehavior(.visibility)
             TableColumn("Title", sortUsing: TrackComparator(.title)) { track in
@@ -127,6 +129,39 @@ struct ContentView: View {
         .width(min: 30, ideal: ideal)
         .alignment(alignment)
         .customizationID(column.rawValue)
+    }
+}
+
+/// Asks at launch whether to remove the tracks that are missing or unplayable. It
+/// is a view of its own because one view shows one alert at a time.
+private struct LaunchQuestion: View {
+    let list: PlaybackList
+
+    var body: some View {
+        // If there is another alert, this waits for it.
+        let tracks = list.problem == nil ? list.launchQuestion : nil
+        Color.clear.alert(
+            tracks?.words ?? "",
+            isPresented: Binding { tracks != nil } set: { isPresented in
+                if !isPresented, list.problem == nil { list.dismissLaunchQuestion() }
+            },
+            presenting: tracks
+        ) { tracks in
+            if tracks.missing > 0, tracks.unplayable > 0 {
+                Button("Remove Both", role: .destructive) { remove([.missing, .unplayable]) }
+                Button("Remove Missing", role: .destructive) { remove([.missing]) }
+                Button("Remove Unplayable", role: .destructive) { remove([.unplayable]) }
+            } else {
+                Button("Remove from Library", role: .destructive) { remove([.missing, .unplayable]) }
+            }
+            Button("Keep", role: .cancel) {}
+        } message: { _ in
+            Text("Removing tracks from the library leaves any files where they are.")
+        }
+    }
+
+    private func remove(_ problems: Set<TrackProblem>) {
+        Task { await list.removeTracks(with: problems) }
     }
 }
 

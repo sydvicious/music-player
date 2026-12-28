@@ -19,6 +19,8 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
   - Perhaps a `Show Log` menu item that shows the last 24 hours of the log
     - **Risk: reading the system's log.** A sandboxed app may be able to read back only what it has logged since it was launched. Showing 24 hours may need a log file of the app's own.
 
+- A context menu for missing files and unplayable ones. One of its items removes the file from the library.
+
 ## Version 2.0 - streaming from personal server
 
 - Streaming server
@@ -41,9 +43,13 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
   - **Risk: CD drives.** They are slow to start and to jump around, and a disc can be ejected while it plays. This needs testing with a real drive and disc, on the Mac only.
 - Export the library, copying files from all of the sources
   - **Justifications:** backups, setting up new machines, migrating to them, and so on.
+- Full support, as best we can, for Music.app's version of the music library
+  - It should be treated more like a cloud service.
 - Use Music.app to download tracks, both to read their tags and to play them
   - When we are done with a file, remove the download, if it was downloaded for this.
   - **Downside:** Music.app has to be running.
+- Watch extensions
+- Investigate a LaunchAgent whose job it is to refresh the library
 - Play .AIFF files
 - Show the album artwork in the background somewhere during playback, and cycle through all artwork files for the track
   - **Risk: finding all the artwork.** A track can have several pictures inside the file, and more as image files in its folder. A folder that holds more than one album makes it unclear which images belong to the track.

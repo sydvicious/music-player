@@ -4,7 +4,7 @@
 //
 
 import Foundation
-import MusicCore
+@testable import MusicCore
 import Testing
 
 struct MusicFilesTests {
@@ -83,5 +83,13 @@ struct MusicFilesTests {
             #expect(found.map(\.kind) == [.folder, .file])
             #expect(found.map(\.paths) == [["2.mp3", "Disc 1/1.mp3"], [""]])
         }
+    }
+
+    /// Folders are checked every minute, and the log should not fill up.
+    @Test func eachFileIsNewOnlyOnce() {
+        let files = SeenFiles()
+        #expect(files.isNew(URL(filePath: "/A/1.m4p")))
+        #expect(files.isNew(URL(filePath: "/B/1.m4p")))
+        #expect(!files.isNew(URL(filePath: "/A/1.m4p")))
     }
 }

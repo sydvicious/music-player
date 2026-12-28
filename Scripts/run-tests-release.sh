@@ -8,9 +8,9 @@
 #
 #   mac          the whole MyMusicLibrary scheme on this Mac: the app's tests,
 #                and MusicCore's;
-#   simulators   MusicCore's tests on an iPhone and an iPad simulator on iOS
-#                27.0, which is the deployment target. There is no app for
-#                them yet, but the shared code has to work there.
+#   ios          builds MusicCore and its tests for iOS, and does not run them,
+#                so it needs no simulator. There is no app for iOS yet. Once
+#                there is, the tests are to run on simulators too.
 #
 # **Apple silicon only**, as macOS 27 is.
 #
@@ -19,12 +19,6 @@
 # **Everything is built unsigned**, into <output>, so this runs on a Mac that
 # has no signing certificate and never touches Xcode's own build folders. What
 # it tests is the Debug build, not the archive a release is made from.
-#
-# **The simulators are named, and have to exist already.** Nothing here makes
-# one. One that is already running is used as it is and left running. One that
-# is not is started by `xcodebuild` with no window and shut down when its tests
-# end. No clone of either is made. They are run a few at a time, two unless
-# told otherwise.
 #
 # **Every run is made, whatever the one before it did**, so one pass says
 # everything that is wrong. The exit status is 0 only if all of them passed.
@@ -38,16 +32,12 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT="${MML_BUILD_ROOT:-$HOME/Library/Developer/Xcode/DerivedData/MyMusicLibrary-scripts}/release-tests"
-SIMULATORS=("Claude iPhone" "Claude iPad")
-AT_ONCE=2
 RUNS=()
-NAMED=()
 
 usage() {
     cat <<'HELPTEXT'
-Runs every one of My Music Library's tests, on everything it is released for:
-the app and MusicCore on this Mac, and MusicCore on an iPhone and an iPad
-simulator on iOS 27. The run made once before a release.
+Runs every one of My Music Library's tests on this Mac, the app's and
+MusicCore's, and builds MusicCore for iOS. The run made once before a release.
 
 USAGE
   ./Scripts/run-tests-release.sh [options] [run ...]
@@ -56,27 +46,22 @@ RUNS
   mac          xcodebuild: the whole MyMusicLibrary scheme on this Mac. The
                app's tests, which My Music Library is launched to host, and
                MusicCore's.
-  simulators   MusicCore's tests on each simulator, built once for all of them.
+  ios          MusicCore and its tests, built for iOS and not run.
 
   With none named, both.
 
 OPTIONS
-  --simulator <name>   A simulator to test on, by its name or its UDID. Give
-                       it once for each. Default: Claude iPhone and Claude
-                       iPad, on iOS 27.0.
-  --at-once <n>        How many simulators are tested at the same time.
-                       Default: 2.
   --output <dir>       Where things are built and the logs are kept. Default:
                        ~/Library/Developer/Xcode/DerivedData/MyMusicLibrary-scripts/release-tests
                        or $MML_BUILD_ROOT/release-tests. Never the repository.
   -h, --help           This.
 
 NEEDS
-  Xcode, for xcodebuild. Each simulator, already made: nothing here makes one.
+  Xcode, for xcodebuild, with its iOS platform. No simulator.
 
 RESULT
-  For each run, <output>/<run>.log and <output>/<run>.xcresult. At the end, for
-  each run and in total, how many tests:
+  The logs, and the tests' .xcresult, in <output>. At the end, whether each run
+  passed, and how many of its tests:
 
     passed
     failed
@@ -93,22 +78,15 @@ HELPTEXT
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --simulator)
-            [[ -n "${2:-}" ]] || { echo "--simulator needs a name or a UDID" >&2; exit 2; }
-            NAMED+=("$2"); shift 2 ;;
-        --at-once)
-            [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "--at-once needs a number, 1 or more" >&2; exit 2; }
-            AT_ONCE="$2"; shift 2 ;;
         --output)
             [[ -n "${2:-}" ]] || { echo "--output needs a directory" >&2; exit 2; }
             OUTPUT="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
-        mac|simulators) RUNS+=("$1"); shift ;;
+        mac|ios) RUNS+=("$1"); shift ;;
         *) echo "unknown option or run: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
-(( ${#RUNS[@]} > 0 )) || RUNS=(mac simulators)
-(( ${#NAMED[@]} > 0 )) && SIMULATORS=("${NAMED[@]}")
+(( ${#RUNS[@]} > 0 )) || RUNS=(mac ios)
 
 case "$OUTPUT" in
     "$REPO"|"$REPO"/*) echo "refusing to build inside the repository: $OUTPUT" >&2; exit 2 ;;
@@ -116,32 +94,10 @@ esac
 
 wants() { [[ " ${RUNS[*]} " == *" $1 "* ]]; }
 
-# The UDID of every simulator that has this name, or this UDID, and a runtime
-# that is installed. One line each.
-udids_of() {
-    xcrun simctl list devices available | awk -v wanted="$1" '
-        match($0, / \([0-9A-F-]+\) \([A-Za-z ]+\) *$/) {
-            name = substr($0, 1, RSTART - 1); sub(/^ +/, "", name)
-            udid = substr($0, RSTART + 2); sub(/\).*$/, "", udid)
-            if (name == wanted || udid == wanted) print udid
-        }'
-}
-
 # Everything that would stop a run, found before any of them is made.
 problems=()
-UDIDS=()
 [[ "$(uname -s)" == "Darwin" ]] || problems+=("this runs on a Mac; this is $(uname -s)")
 command -v xcodebuild >/dev/null || problems+=("no xcodebuild on the PATH; install Xcode")
-if wants simulators && command -v xcrun >/dev/null; then
-    for simulator in "${SIMULATORS[@]}"; do
-        found="$(udids_of "$simulator")"
-        case "$(printf '%s' "$found" | grep -c .)" in
-            1) UDIDS+=("$found") ;;
-            0) problems+=("no simulator named $simulator, or its runtime is not installed") ;;
-            *) problems+=("more than one simulator is named $simulator; give its UDID with --simulator") ;;
-        esac
-    done
-fi
 if (( ${#problems[@]} > 0 )); then
     echo "cannot run the tests:" >&2
     printf '  %s\n' "${problems[@]}" >&2
@@ -156,8 +112,7 @@ xcode() {
 }
 
 # Every run leaves <output>/<run>.status, its exit status and how long it took,
-# for the table at the end. A file, since the simulators' runs are made in the
-# background and can hand nothing else back.
+# for the table at the end.
 record() { echo "$2 $((SECONDS - $3))" > "$OUTPUT/$1.status"; }
 
 # What an earlier pass left for a run is removed before it is made again, so
@@ -171,7 +126,7 @@ forget() {
 # no further than that.
 log_of() {
     local log
-    for log in "$OUTPUT/$1.log" "$OUTPUT/$1-build.log" "$OUTPUT/simulators-build.log"; do
+    for log in "$OUTPUT/$1.log" "$OUTPUT/$1-build.log"; do
         [[ -f "$log" ]] && { echo "$log"; return; }
     done
 }
@@ -188,9 +143,7 @@ build() {
 #
 # Built and tested in two steps: built unsigned, `xcodebuild test` stops at the
 # test bundle it then cannot sign. The failures' own words are not in what
-# xcodebuild prints, so the result bundle's summary is kept beside it. Without
-# `-collect-test-diagnostics never`, a failure in a simulator is followed by
-# ten minutes of `simctl diagnose`.
+# xcodebuild prints, so the result bundle's summary is kept beside it.
 check() {
     local run="$1" scheme="$2" derived="$3" destination="$4" status=0
     local bundle="$OUTPUT/$run.xcresult"
@@ -212,30 +165,14 @@ mac() {
     record mac "$status" "$started"
 }
 
-# Built once, for arm64 alone: no simulator on this Mac runs anything else,
-# and what ships for iOS has no x86_64 in it. Then AT_ONCE simulators at a
-# time. With parallel testing left on, xcodebuild tests in clones of the
-# simulator it is given.
-simulators() {
-    local derived="$OUTPUT/xcode-simulators" built=0 next=0 batch udid
-    echo "==> building for the simulators"
-    forget simulators
-    for udid in "${UDIDS[@]}"; do forget "$udid"; done
-    build simulators MusicCore "$derived" "generic/platform=iOS Simulator" EXCLUDED_ARCHS=x86_64 && built=1
-    while (( next < ${#UDIDS[@]} )); do
-        for (( batch = 0; batch < AT_ONCE && next < ${#UDIDS[@]}; batch++, next++ )); do
-            echo "==> ${SIMULATORS[next]}"
-            (
-                started=$SECONDS status=1
-                (( built )) \
-                    && check "${UDIDS[next]}" MusicCore "$derived" "platform=iOS Simulator,id=${UDIDS[next]}" \
-                        -parallel-testing-enabled NO \
-                    && status=0
-                record "${UDIDS[next]}" "$status" "$started"
-            ) &
-        done
-        wait
-    done
+# For a device, since that needs no simulator to be installed. The tests are
+# built too, so that they go on compiling for iOS.
+ios() {
+    local started=$SECONDS status=1
+    echo "==> iOS, which is built and not run"
+    forget ios
+    build ios MusicCore "$OUTPUT/xcode-ios" "generic/platform=iOS" && status=0
+    record ios "$status" "$started"
 }
 
 # What each run's tests did, as four numbers: passed, failed, failed as
@@ -259,7 +196,7 @@ system_of() {
     [[ -f "$json" ]] || return
     platform="$(plutil -extract devicesAndConfigurations.0.device.platform raw -o - "$json" 2>/dev/null)" || return
     version="$(plutil -extract devicesAndConfigurations.0.device.osVersion raw -o - "$json" 2>/dev/null)" || return
-    echo "${platform% Simulator} $version, "
+    echo "$platform $version, "
 }
 
 echo "My Music Library $(sed -n 's/^MARKETING_VERSION = //p' "$REPO/Version.xcconfig")" \
@@ -271,11 +208,7 @@ echo
 labels=()
 files=()
 if wants mac; then mac; labels+=("Mac"); files+=("mac"); fi
-if wants simulators; then
-    simulators
-    labels+=("${SIMULATORS[@]}")
-    files+=("${UDIDS[@]}")
-fi
+if wants ios; then ios; labels+=("iOS"); files+=("ios"); fi
 echo
 
 ROW='%-18s %7s %7s %10s %12s   %s\n'
@@ -290,6 +223,7 @@ for (( i = 0; i < ${#files[@]}; i++ )); do
     for n in 0 1 2 3; do totals[n]=$((totals[n] + counts[n])); done
     if (( status == 0 )); then
         note="${system}passed in ${seconds}s"
+        [[ "$file" == ios ]] && note="built in ${seconds}s, tests not run"
     else
         note="${system}FAILED in ${seconds}s: $(log_of "$file")"
         failed=1

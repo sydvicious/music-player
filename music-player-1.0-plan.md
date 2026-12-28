@@ -28,11 +28,18 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Play any track in the list, and then the ones after it, in the order shown. If one cannot be opened, or fails partway through, show an alert, and then play the next one that can be opened, unless there are none left.
   - When it is time to play a file on a cloud drive that is not on this device, ask its provider to download it, through `NSFileCoordinator`. This is for every provider, not only iCloud Drive.
   - As soon as a track starts, open the next one ahead of time, so that the change between tracks is as seamless as possible. The engine then goes on to it by itself: `AVPlayerEngine` does this with `AVQueuePlayer`.
-  - Leave files that cannot be played, such as damaged or DRM-protected ones, out of the library, and say how many were left out. Log each file that cannot be added or played.
+  - Leave DRM-protected files out of the library, and say how many were left out. Log each file that cannot be added or played.
   - Play MP3, FLAC, AAC, WAV and Apple Lossless, in stereo.
   - Keep folders up to date as files in them are added, removed or changed, from `Library Updating Notes.md`. Each folder is checked on its own actor, and a task is queued for each file that differs. A file has changed if its modification date or size has.
-  - Everything is checked at launch. After that, files that are not local are polled for changes, since the system may not report those.
-  - Find missing files, and notify about them.
+  - Everything is checked at launch. After that, sources on local drives are checked every minute, and all others every 10 minutes.
+  - When a file is not where it was, but is anywhere else in the same source, update its track to where it is now. Otherwise, the track is missing.
+  - When a file is gone from a folder that is still connected, keep its track and show "Missing" in the Status column. Playback skips it, and it goes back to normal if the file returns. At launch, say how many tracks are missing, and ask whether to remove them.
+  - When a file cannot be reached for now, because its drive is not connected or its cloud service cannot download it, keep its track and show "Unavailable" in the Status column. Playback skips it. It goes back to normal by itself once the file can be reached, and the app never asks about removing it.
+  - When a file is there but cannot be played, such as a damaged one, keep its track and show "Unplayable" in the Status column. Playback skips it, and it gets another chance if the file changes. It can be removed in the same ways as a missing one, at launch and from the context menu.
+  - A track that was removed from the library stays removed when its folder is checked, even if its file is still there. Opening the folder again adds everything in it.
+  - Search: a field with a magnifying glass at the top right of the window, which matches text in any of the columns that are showing.
+  - Search from the keyboard as in MarkdownPreview, but simpler, since there is only one field: Command-F goes to the field, and Escape clears it and leaves it. Command-G goes to the next match and Shift-Command-G to the previous one, wrapping around at the bottom and the top.
+  - Share the search text with other apps, through the system's find pasteboard.
 - *3. Queue* — A queue with a real interface and a design of its own, and the standard controls.
   - Track begin, next track, previous track, speed up/down.
   - Volume control.
@@ -61,7 +68,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 # Design Decisions
 
 - **The app is called My Music Library, with the bundle identifier `com.sydpolk.MyMusicLibrary`.** The name says these are the user's own files. The identifier is permanent, because changing it would cut the app off from its own library and settings.
-- **Mac app first, with iOS-ready code.** The Mac gets to daily use soonest, and building and testing the shared code for iOS from the start shows up anything that does not work there. The shared code is `MusicCore`, a framework in the project. It uses no SwiftUI, UIKit or AppKit, so its tests need no app.
+- **Mac app first, with iOS-ready code.** The Mac gets to daily use soonest, and building the shared code for iOS from the start shows up anything that does not compile there. Its tests run only on the Mac until there is an iOS app target, and then on simulators too. The shared code is `MusicCore`, a framework in the project. It uses no SwiftUI, UIKit or AppKit, so its tests need no app.
 - **Apple TV waits for 2.0, with no tvOS work before then.** Apple TV needs streaming to reach the music, and that is in 2.0.
 - **macOS 27.0 and iOS 27.0 or later, with no support for any 26 system.** A new app has no users on older systems, so there is no 26 to test and no fallbacks to write.
 - **Apple silicon only, with no support for Intel Macs.** There is one Mac version to build, test and release.
@@ -109,7 +116,7 @@ Risks:
 - **Changing engines in the middle of a queue.** If neighboring tracks use different engines, there may be a gap or a change in volume between them, and AirPlay may have to reconnect. This has to be measured.
 - **An interface shaped by one engine.** `AVPlayer` handles files, queues and AirPlay with little code. `AVAudioEngine` gives precise control over joins between tracks, but needs more code, and its AirPlay 2 behavior has to be checked. An interface designed only around `AVPlayer` may not fit `AVAudioEngine`, so it has to describe what the player does, not how `AVPlayer` does it.
 - **Audio callbacks on other threads.** Apple's audio frameworks can call back off the main thread, and handling that wrongly under Swift 6 can crash the app. Callbacks need tests that exercise them.
-- **iOS problems that only an app shows.** Building and testing the shared code for iOS does not exercise file access or background audio. Those wait for a real iOS app, and the longer that takes, the later a design that does not suit iOS is found.
+- **iOS problems that only an app shows.** Building the shared code for iOS does not show how it behaves there, file access and background audio above all. Those wait for a real iOS app, and the longer that takes, the later a design that does not suit iOS is found.
 
 ## 2. Library
 
@@ -119,9 +126,9 @@ The tests make their own sample files, silent and with made-up tags, including M
 
 Open questions:
 
-- How the user is notified of missing files.
-- How often files that are not local are polled.
 - Which cloud services let the app remove a download. This has to be confirmed.
+- Whether search hides the tracks that do not match, and if so, whether playback skips them too.
+- Whether MarkdownPreview's other two search keys apply: Return for the next match, and Command-E to search for the selection.
 
 Risks:
 
