@@ -3,6 +3,10 @@
 
 # Changelog
 
+## 0.3
+
+- (macOS) The app has an icon: the first bassoon note of *The Rite of Spring*. It follows the system's light, dark, tinted and clear icon styles.
+
 ## 0.2
 
 - (macOS) Open several music files and folders at once, with or without subfolders. They are added to a library, which the app remembers and shows when it launches. If the library was empty, they start playing. Files and folders can also be dragged onto the window, and the music files stay where they are. Files protected by DRM (`.m4p`) are left out.
