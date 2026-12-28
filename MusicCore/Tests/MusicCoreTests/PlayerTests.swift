@@ -44,13 +44,68 @@ struct PlayerTests {
         #expect(engine.isPlaying)
     }
 
-    @Test func saysWhichFileCouldNotBeOpened() async {
+    @Test func reportsAFileThatCouldNotBeOpened() async {
+        engine.refuses = ["Other.mp3"]
+        await player.open(other)
+        #expect(player.problem == .couldNotOpen(fileName: "Other.mp3", reason: "It is not music."))
+        #expect(player.status == .noFile)
+        #expect(player.fileName == nil)
+        #expect(!player.canPlayOrPause)
+        player.dismissProblem()
+        #expect(player.problem == nil)
+        #expect(player.status == .noFile)
+    }
+
+    @Test func keepsTheFileItHadWhenAnotherCouldNotBeOpened() async {
+        engine.refuses = ["Other.mp3"]
+        await player.open(song)
+        engine.time = 12
+        await until { player.position == 12 }
+        await player.open(other)
+        #expect(player.problem == .couldNotOpen(fileName: "Other.mp3", reason: "It is not music."))
+        #expect(player.status == .playing)
+        #expect(player.fileName == "Song.flac")
+        #expect(player.position == 12)
+        #expect(player.duration == 100)
+        #expect(engine.isPlaying)
+        // It is still followed, to its end.
+        engine.time = 13
+        await until { player.position == 13 }
+        engine.reachEnd()
+        await until { player.status == .paused }
+    }
+
+    @Test func staysPausedWhenAnotherCouldNotBeOpened() async {
+        engine.refuses = ["Other.mp3"]
+        await player.open(song)
+        await player.togglePlayPause()
+        await player.open(other)
+        #expect(player.status == .paused)
+        #expect(player.fileName == "Song.flac")
+        #expect(!engine.isPlaying)
+    }
+
+    @Test func closesAFileThatFailsAfterAnotherCouldNotBeOpened() async {
         engine.refuses = ["Other.mp3"]
         await player.open(song)
         await player.open(other)
-        #expect(player.status == .couldNotOpen)
-        #expect(player.fileName == "Other.mp3")
-        #expect(!player.canPlayOrPause)
+        engine.send(.failed(reason: "The disk is gone."))
+        await until { engine.openFile == nil }
+        #expect(player.status == .noFilePlaying)
+    }
+
+    @Test func closesAFileThatFailsWhileAnotherIsFoundToBeUnopenable() async {
+        await player.open(song)
+        engine.holds = ["Other.mp3"]
+        engine.refuses = ["Other.mp3"]
+        let opening = Task { await player.open(other) }
+        await until { engine.isHolding("Other.mp3") }
+        engine.send(.failed(reason: "The disk is gone."))
+        await until { player.problem != nil }
+        engine.finishOpening("Other.mp3")
+        await opening.value
+        #expect(player.status == .noFilePlaying)
+        #expect(engine.openFile == nil)
     }
 
     @Test func opensAnotherFileAfterOneThatCouldNotBeOpened() async {
@@ -68,11 +123,44 @@ struct PlayerTests {
         #expect(player.canPlayOrPause)
     }
 
-    @Test func saysWhenAFileStopsPlaying() async {
+    @Test func reportsAFileThatStopsPlaying() async {
         await player.open(song)
-        engine.send(.failed)
-        await until { player.status == .couldNotPlay }
+        engine.time = 12
+        await until { player.position == 12 }
+        engine.send(.failed(reason: "The disk is gone."))
+        await until { player.problem != nil }
+        #expect(player.problem == .couldNotPlay(fileName: "Song.flac", reason: "The disk is gone."))
+        #expect(player.status == .noFilePlaying)
         #expect(!player.canPlayOrPause)
+        #expect(player.fileName == nil)
+        #expect(player.position == 0)
+        #expect(player.duration == 0)
+        await until { engine.openFile == nil }
+        #expect(!engine.isPlaying)
+    }
+
+    /// The file on its way takes the place of the one that failed.
+    @Test func opensAFileThatWasOnItsWayWhenAnotherFailed() async {
+        await player.open(song)
+        engine.holds = ["Other.mp3"]
+        let opening = Task { await player.open(other) }
+        await until { engine.isHolding("Other.mp3") }
+        engine.send(.failed(reason: "The disk is gone."))
+        await until { player.problem != nil }
+        engine.finishOpening("Other.mp3")
+        await opening.value
+        #expect(player.status == .playing)
+        #expect(player.fileName == "Other.mp3")
+        #expect(engine.openFile == "Other.mp3")
+    }
+
+    @Test func saysWhatWentWrong() {
+        let opening = PlaybackProblem.couldNotOpen(fileName: "Song.flac", reason: "It is not music.")
+        #expect(opening.title == "“Song.flac” could not be opened.")
+        #expect(opening.reason == "It is not music.")
+        let playing = PlaybackProblem.couldNotPlay(fileName: "Song.flac", reason: "The disk is gone.")
+        #expect(playing.title == "“Song.flac” could not be played.")
+        #expect(playing.reason == "The disk is gone.")
     }
 
     /// A slow file, on a network disk for example, must not take over from one
@@ -115,16 +203,6 @@ struct PlayerTests {
         await player.open(other)
         #expect(player.position == 0)
         #expect(player.duration == 50)
-    }
-
-    @Test func aFileThatCouldNotBeOpenedHasNoTimes() async {
-        engine.refuses = ["Other.mp3"]
-        await player.open(song)
-        engine.time = 12
-        await until { player.position == 12 }
-        await player.open(other)
-        #expect(player.position == 0)
-        #expect(player.duration == 0)
     }
 
     @Test func seeksWhilePlaying() async {

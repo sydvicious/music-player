@@ -7,19 +7,17 @@
 /// shown, so that nothing depends on a color or an icon alone.
 public enum PlaybackStatus: Equatable, Sendable {
     case noFile
+    /// There was one, and it could not go on playing.
+    case noFilePlaying
     case playing
     case paused
-    case couldNotOpen
-    /// It opened, and then something went wrong.
-    case couldNotPlay
 
     public var words: String {
         switch self {
         case .noFile: "No file open"
+        case .noFilePlaying: "No file playing"
         case .playing: "Playing"
         case .paused: "Paused"
-        case .couldNotOpen: "Could not open the file"
-        case .couldNotPlay: "Could not play the file"
         }
     }
 }

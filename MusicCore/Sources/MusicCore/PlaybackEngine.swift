@@ -12,9 +12,10 @@ public protocol PlaybackEngine: Sendable {
     /// Opens a file, ready to play from its start, in place of any other. It
     /// does not start playing.
     ///
-    /// Throws if the file cannot be played, and then no file is open. If
-    /// another file is opened before this one is ready, the later one wins,
-    /// and this throws a `CancellationError`.
+    /// Throws if the file cannot be played, and then the file that was open
+    /// before stays open, and goes on playing if it was. If another file is
+    /// opened before this one is ready, the later one wins, and this throws a
+    /// `CancellationError`.
     ///
     func open(_ url: URL) async throws -> PlayableFile
 
@@ -22,6 +23,9 @@ public protocol PlaybackEngine: Sendable {
     func play() async
 
     func pause() async
+
+    /// Closes the open file, if there is one.
+    func close() async
 
     /// Where it is in the open file, in seconds from its start.
     func position() async -> TimeInterval
@@ -51,6 +55,6 @@ public struct PlayableFile: Sendable {
 public enum PlaybackEvent: Equatable, Sendable {
     /// It played to its end.
     case finished
-    /// It could not go on playing.
-    case failed
+    /// It could not go on playing. The reason is for the user to read.
+    case failed(reason: String)
 }

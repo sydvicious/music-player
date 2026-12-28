@@ -14,6 +14,8 @@ import Observation
 public final class Player {
     public private(set) var status = PlaybackStatus.noFile
     public private(set) var fileName: String?
+    /// What went wrong with the last file, until it is dismissed.
+    public private(set) var problem: PlaybackProblem?
     /// How long the file is, in seconds, or 0 if there is none.
     public private(set) var duration: TimeInterval = 0
     /// Where it is in the file, in seconds. While it is on its way somewhere,
@@ -28,6 +30,8 @@ public final class Player {
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var opens = 0
+    /// True while the engine is opening a file.
+    @ObservationIgnored private var isOpening = false
 
     /// Where to go next, once the engine has got to where it is going now.
     @ObservationIgnored private var destination: TimeInterval?
@@ -46,29 +50,36 @@ public final class Player {
     }
 
     /// Opens a file and plays it. Until it is ready, a file that was already
-    /// open carries on.
+    /// open carries on, and if it cannot be opened, that file stays.
     public func open(_ url: URL) async {
         opens += 1
         let thisOpen = opens
+        isOpening = true
         let access = FileAccess(url)
-        let file = try? await engine.open(url)
+        let result: Result<PlayableFile, any Error>
+        do {
+            result = .success(try await engine.open(url))
+        } catch {
+            result = .failure(error)
+        }
         // Another file was opened while this one was on its way.
         guard thisOpen == opens else { return }
 
-        listening?.cancel()
-        listening = nil
-        fileName = url.lastPathComponent
-        duration = file?.duration ?? 0
-        position = 0
-        destination = nil
-        isDragging = false
-        isAtEnd = false
-        guard let file else {
-            self.access = nil
-            status = .couldNotOpen
+        isOpening = false
+        let file: PlayableFile
+        do {
+            file = try result.get()
+        } catch {
+            problem = .couldNotOpen(fileName: url.lastPathComponent, reason: reason(for: error))
+            // The file that was open may have failed while this one was on its
+            // way, and been left for this one to replace.
+            if fileName == nil { await engine.close() }
             return
         }
+        forgetFile()
         self.access = access
+        fileName = url.lastPathComponent
+        duration = file.duration
         status = .playing
         listening = Task { [weak self] in
             for await event in file.events {
@@ -78,6 +89,24 @@ public final class Player {
         }
         await engine.play()
         follow()
+    }
+
+    public func dismissProblem() {
+        problem = nil
+    }
+
+    /// Goes back to having no file open. It does not tell the engine.
+    private func forgetFile() {
+        listening?.cancel()
+        listening = nil
+        access = nil
+        status = .noFile
+        fileName = nil
+        duration = 0
+        position = 0
+        destination = nil
+        isDragging = false
+        isAtEnd = false
     }
 
     /// Pauses, or plays from where it is, or from the start if that is the end.
@@ -96,7 +125,7 @@ public final class Player {
             }
             await engine.play()
             follow()
-        case .noFile, .couldNotOpen, .couldNotPlay:
+        case .noFile, .noFilePlaying:
             break
         }
     }
@@ -175,8 +204,14 @@ public final class Player {
             isAtEnd = true
             position = duration
             if !isDragging { await stopAtEnd() }
-        case .failed:
-            status = .couldNotPlay
+        case .failed(let reason):
+            guard let fileName else { return }
+            forgetFile()
+            status = .noFilePlaying
+            problem = .couldNotPlay(fileName: fileName, reason: reason)
+            // If another file is on its way, it takes this one's place, and
+            // closing now might close that one instead.
+            if !isOpening { await engine.close() }
         }
     }
 

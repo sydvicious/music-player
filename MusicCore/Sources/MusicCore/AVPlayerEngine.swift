@@ -9,8 +9,16 @@ import AVFoundation
 /// does too.
 @MainActor
 public final class AVPlayerEngine: PlaybackEngine {
-    private enum Problem: Error {
+    private enum Problem: LocalizedError {
         case notPlayableAudio
+        case unreadable
+
+        var errorDescription: String? {
+            switch self {
+            case .notPlayableAudio: "There is nothing in it that this app can play."
+            case .unreadable: "It may be damaged, or not be a music file."
+            }
+        }
     }
 
     private let player = AVPlayer()
@@ -34,13 +42,17 @@ public final class AVPlayerEngine: PlaybackEngine {
             result = .success(isPlayable && !audio.isEmpty
                 ? (duration.isNumeric ? duration.seconds : 0)
                 : nil)
+        } catch AVError.unknown {
+            // It says this of a file that is not music, and of one that is not
+            // there, with only a number to tell them apart.
+            result = .failure(Self.errorReaching(url) ?? Problem.unreadable)
         } catch {
             result = .failure(error)
         }
         guard thisOpen == opens else { throw CancellationError() }
 
-        close()
         guard let duration = try result.get() else { throw Problem.notPlayableAudio }
+        closeFile()
         let (events, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
         let file = OpenFile(item: AVPlayerItem(asset: asset), events: continuation)
         current = file
@@ -67,7 +79,20 @@ public final class AVPlayerEngine: PlaybackEngine {
         _ = await current?.item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    private func close() {
+    public func close() async {
+        closeFile()
+    }
+
+    private static func errorReaching(_ url: URL) -> (any Error)? {
+        do {
+            _ = try url.checkResourceIsReachable()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    private func closeFile() {
         player.pause()
         player.replaceCurrentItem(with: nil)
         current?.close()
@@ -88,16 +113,20 @@ public final class AVPlayerEngine: PlaybackEngine {
         init(item: AVPlayerItem, events: AsyncStream<PlaybackEvent>.Continuation) {
             self.item = item
             self.events = events
-            for (name, event) in [
-                (AVPlayerItem.didPlayToEndTimeNotification, PlaybackEvent.finished),
-                (AVPlayerItem.failedToPlayToEndTimeNotification, .failed),
-            ] {
-                notifications.append(NotificationCenter.default.addObserver(
-                    forName: name, object: item, queue: nil
-                ) { _ in events.yield(event) })
-            }
+            let center = NotificationCenter.default
+            notifications = [
+                center.addObserver(
+                    forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: nil
+                ) { _ in events.yield(.finished) },
+                center.addObserver(
+                    forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: nil
+                ) { notification in
+                    let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error
+                    events.yield(.failed(reason: reason(for: error)))
+                },
+            ]
             status = item.observe(\.status) { item, _ in
-                if item.status == .failed { events.yield(.failed) }
+                if item.status == .failed { events.yield(.failed(reason: reason(for: item.error))) }
             }
         }
 

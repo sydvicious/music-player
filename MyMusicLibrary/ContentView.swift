@@ -63,5 +63,19 @@ struct ContentView: View {
             guard let url = try? result.get() else { return }
             Task { await player.open(url) }
         }
+        .alert(
+            player.problem?.title ?? "",
+            isPresented: Binding { player.problem != nil } set: { isPresented in
+                guard !isPresented else { return }
+                player.dismissProblem()
+                // For now, while opening a file is all there is to do. A file
+                // that is playing is left to play.
+                if player.status != .playing { isChoosingFile = true }
+            }
+        ) {
+            Button("OK") {}
+        } message: {
+            Text(player.problem?.reason ?? "")
+        }
     }
 }

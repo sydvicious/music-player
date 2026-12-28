@@ -108,8 +108,39 @@ struct PlaybackEngineTests {
         await #expect(throws: (any Error).self) { try await engine.open(file) }
     }
 
+    @Test func closesAFile() async throws {
+        let file = try silence(.wav)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var events = try await engine.open(file).events.makeAsyncIterator()
+        await engine.close()
+        #expect(await events.next() == nil)
+        #expect(await engine.position() == 0)
+    }
+
+    /// The system's own words for these two are "An unknown error occurred",
+    /// and a number.
+    @Test func saysWhyInWordsThatCanBeRead() async throws {
+        let player = Player(engine: engine)
+        let notMusic = temporaryFile("mp3")
+        try Data("This is not music.".utf8).write(to: notMusic)
+        defer { try? FileManager.default.removeItem(at: notMusic) }
+        await player.open(notMusic)
+        #expect(player.problem?.reason == "It may be damaged, or not be a music file.")
+        await player.open(temporaryFile("mp3"))
+        #expect(player.problem?.reason == "The file doesn’t exist.")
+    }
+
     @Test func refusesAFileThatIsNotThere() async {
         await #expect(throws: (any Error).self) { try await engine.open(temporaryFile("wav")) }
+    }
+
+    @Test func keepsTheFileItHadWhenAnotherCannotBeOpened() async throws {
+        let file = try silence(.wav)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var events = try await engine.open(file).events.makeAsyncIterator()
+        await engine.play()
+        await #expect(throws: (any Error).self) { try await engine.open(temporaryFile("mp3")) }
+        #expect(await events.next() == .finished)
     }
 
     /// Whoever is listening to a file's events is told that there are no more.

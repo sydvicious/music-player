@@ -9,7 +9,9 @@ import MusicCore
 /// An engine that plays nothing, and does what a test tells it to.
 @MainActor
 final class FakeEngine: PlaybackEngine {
-    struct CannotOpen: Error {}
+    struct CannotOpen: LocalizedError {
+        var errorDescription: String? { "It is not music." }
+    }
 
     /// The names of files it refuses to open.
     var refuses: Set<String> = []
@@ -36,12 +38,9 @@ final class FakeEngine: PlaybackEngine {
         if holds.contains(name) {
             await withCheckedContinuation { held[name] = $0 }
         }
+        guard !refuses.contains(name) else { throw CannotOpen() }
         events?.finish()
         isPlaying = false
-        guard !refuses.contains(name) else {
-            openFile = nil
-            throw CannotOpen()
-        }
         openFile = name
         time = 0
         let (stream, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
@@ -51,6 +50,13 @@ final class FakeEngine: PlaybackEngine {
 
     func play() async { isPlaying = true }
     func pause() async { isPlaying = false }
+
+    func close() async {
+        openFile = nil
+        isPlaying = false
+        events?.finish()
+    }
+
     func position() async -> TimeInterval { time }
 
     func seek(to position: TimeInterval) async {

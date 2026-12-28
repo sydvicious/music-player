@@ -11,10 +11,9 @@ import Testing
 struct PlaybackStatusTests {
     @Test(arguments: [
         (PlaybackStatus.noFile, "No file open"),
+        (PlaybackStatus.noFilePlaying, "No file playing"),
         (.playing, "Playing"),
         (.paused, "Paused"),
-        (.couldNotOpen, "Could not open the file"),
-        (.couldNotPlay, "Could not play the file"),
     ])
     func saysItselfInWords(status: PlaybackStatus, words: String) {
         #expect(status.words == words)
