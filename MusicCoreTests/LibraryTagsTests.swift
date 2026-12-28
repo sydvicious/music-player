@@ -66,7 +66,7 @@ struct LibraryTagsTests {
     // MARK: Saving
 
     private let full = Tags(
-        title: "Café", artist: "A", album: "B", albumArtist: "C", genre: "D", year: 1973, trackNumber: 3,
+        title: "Café", artist: "A", album: "B", albumArtist: "C", composer: "E", genre: "D", year: 1973, trackNumber: 3,
         discNumber: 2, duration: 61.25, format: "MP3")
 
     @Test func remembersTags() async throws {
@@ -120,6 +120,31 @@ struct LibraryTagsTests {
         #expect(tracks.allSatisfy { $0.tags == nil })
         // The first two were opened together, and the last one later.
         #expect(tracks.inFolderOrder().map(\.name) == ["1.mp3", "2.mp3", "0.mp3"])
+    }
+
+    /// It has the tags that were read before composers were, and shows them until
+    /// they have been read again. That is done once.
+    @Test func readsTheTagsOfALibraryFromBeforeComposersOnceMore() async throws {
+        let database = try Database(path: file.path(percentEncoded: false))
+        try database.migrate(Array(libraryMigrations.prefix(4)))
+        try database.execute("""
+            INSERT INTO source (kind, locator, includes_subfolders, added_at, opened_with)
+              VALUES ('folder', '/Volumes/Local/Album', 1, 7, 1);
+            INSERT INTO track (source_id, path, name, title, tags_read_at)
+              VALUES (1, '1.mp3', '1.mp3', 'One', 5), (1, '2.mp3', '2.mp3', 'Damaged since', 5);
+            """)
+        await fake.set(["1.mp3": Tags(title: "One", composer: "Clara")])
+        let library = library(file)
+        #expect(try await library.tracks().map(\.title) == ["One", "Damaged since"])
+        let list = list(library)
+        await list.load()
+        await until { list.tracks.first.flatMap(list.tags(of:))?.composer == "Clara" }
+        while await fake.reads.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(list.tracks.map(\.title) == ["One", "Damaged since"])
+
+        let tracks = try await self.library(file).tracks()
+        #expect(tracks.map(\.title) == ["One", "Damaged since"])
+        #expect(tracks.map(\.areTagsOld) == [false, true])
     }
 
     // MARK: Files in the cloud

@@ -67,6 +67,9 @@ final class FakeEngine: PlaybackEngine {
         if !cannotPrepare, !refuses.contains(name), !holds.contains(name) { next = url }
     }
 
+    private(set) var volume = 1.0
+    func setVolume(_ volume: Double) async { self.volume = volume }
+
     func play() async { isPlaying = true }
     func pause() async { isPlaying = false }
 

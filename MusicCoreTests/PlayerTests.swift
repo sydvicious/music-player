@@ -48,6 +48,34 @@ struct PlayerTests {
         #expect(player.statusWords == "Paused")
     }
 
+    @Test func startsAtTheVolumeItIsGiven() async {
+        let player = Player(engine: engine, volume: 0.4)
+        #expect(player.volume == 0.4)
+        await until { engine.volume == 0.4 }
+    }
+
+    @Test func changesTheVolume() async {
+        #expect(player.volume == 1)
+        player.volume = 0.3
+        await until { engine.volume == 0.3 }
+        player.volume = 7
+        #expect(player.volume == 1)
+        player.volume = -1
+        #expect(player.volume == 0)
+        await until { engine.volume == 0 }
+    }
+
+    @Test func changesTheVolumeInTenSteps() {
+        for _ in 0..<10 { player.turnDown() }
+        #expect(player.volume == 0)
+        player.turnDown()
+        #expect(player.volume == 0)
+        for _ in 0..<3 { player.turnUp() }
+        #expect(player.volume == 0.3)
+        for _ in 0..<8 { player.turnUp() }
+        #expect(player.volume == 1)
+    }
+
     @Test func pausesAndPlays() async {
         await player.open(song)
         await player.togglePlayPause()

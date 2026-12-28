@@ -41,6 +41,13 @@ public final class PlaybackList {
 
     /// The track that the player has open.
     public var currentID: Library.Track.ID? { player.fileName == nil ? nil : openID }
+    /// What the window says about the track that is playing or paused.
+    public var nowPlaying: NowPlayingLines {
+        guard let currentID, let track = tracks.first(where: { $0.id == currentID }) else {
+            return NowPlayingLines(title: "(no track playing)", artist: "", album: "")
+        }
+        return NowPlayingLines(tags(of: track), name: track.name)
+    }
     public var problem: PlaybackProblem? { ownProblem ?? player.problem }
     public var canPlayOrPause: Bool { player.canPlayOrPause || !tracks.isEmpty }
 
@@ -60,6 +67,10 @@ public final class PlaybackList {
     @ObservationIgnored private var reading: Set<Library.Track.ID> = []
     private var openID: Library.Track.ID?
     private var ownProblem: PlaybackProblem?
+    /// The track that is on its way to being opened, which a slow drive can take a
+    /// while over.
+    private var openingID: Library.Track.ID?
+    @ObservationIgnored private var openings = 0
     /// The track being got ready to follow the open one, or ready already.
     @ObservationIgnored private var next: (id: Library.Track.ID, preparing: Task<Void, Never>)?
 
@@ -162,6 +173,37 @@ public final class PlaybackList {
         }
     }
 
+    // MARK: Next and Previous
+
+    public var canGoToNext: Bool { place.map { tracks[($0 + 1)...].contains { $0.problem == nil } } ?? false }
+    public var canGoToPrevious: Bool { place != nil }
+
+    /// Plays the next track, even if the one before it was paused.
+    public func goToNext() async {
+        guard let place else { return }
+        await playFirst(of: playable(tracks[(place + 1)...]))
+    }
+
+    /// Plays the track from its start again, or the one before it if this has only
+    /// just started. The first track always starts again.
+    public func goToPrevious() async {
+        guard let place else { return }
+        let before = Array(playable(tracks[..<place]).reversed())
+        let hasJustStarted = openingID != nil || player.position <= 3
+        if hasJustStarted, !before.isEmpty {
+            await playFirst(of: before)
+        } else {
+            await player.restart()
+        }
+    }
+
+    /// Where Next and Previous go from. That is the track on its way, if there is
+    /// one, so that pressing twice goes two tracks.
+    private var place: Int? {
+        guard let id = openingID ?? currentID else { return nil }
+        return tracks.firstIndex { $0.id == id }
+    }
+
     public func dismissProblem() {
         ownProblem = nil
         player.dismissProblem()
@@ -199,7 +241,7 @@ public final class PlaybackList {
     /// their files have changed.
     private func readTagsInBackground(of ids: Set<Library.Track.ID>, again: Bool = false) {
         guard !ids.isEmpty else { return }
-        let ids = added.filter { ids.contains($0.id) && (again || $0.tags == nil) && !reading.contains($0.id) }
+        let ids = added.filter { ids.contains($0.id) && (again || $0.tags == nil || $0.areTagsOld) && !reading.contains($0.id) }
             .map(\.id)
         guard !ids.isEmpty else { return }
         reading.formUnion(ids)
@@ -210,7 +252,9 @@ public final class PlaybackList {
             var lastArranged = ContinuousClock.now
             for await batch in library.readTags(of: ids) {
                 for index in added.indices {
-                    if let tags = batch[added[index].id] { added[index].tags = tags }
+                    guard let tags = batch[added[index].id] else { continue }
+                    added[index].tags = tags
+                    added[index].areTagsOld = false
                 }
                 newTags.merge(batch) { $1 }
                 // In folder order, tracks move only within their own folder. Sorted
@@ -239,15 +283,26 @@ public final class PlaybackList {
     /// Plays the first of these tracks that can be opened. There is one alert,
     /// for the first that cannot be, and none if there has just been a problem.
     private func playFirst(of candidates: [Library.Track], afterProblem: Bool = false) async {
+        guard !candidates.isEmpty else { return }
+        openings += 1
+        let thisOpening = openings
+        openingID = candidates[0].id
         var refused: [(Library.Track.ID, URL?)] = []
         await player.open(
             candidates.map { [library] track in
                 Player.Candidate(name: track.name) { try await library.url(of: track.id) }
             },
             afterProblem: afterProblem,
-            refused: { refused.append((candidates[$0].id, $1)) },
-            opened: { openID = candidates[$0].id }
+            refused: {
+                refused.append((candidates[$0].id, $1))
+                if $0 + 1 < candidates.count { openingID = candidates[$0 + 1].id }
+            },
+            opened: {
+                openID = candidates[$0].id
+                openingID = nil
+            }
         )
+        if thisOpening == openings { openingID = nil }
         prepareNext()
         // It may only just have been downloaded.
         if let openID { readTagsInBackground(of: [openID]) }
@@ -404,6 +459,33 @@ public final class PlaybackList {
             try await body()
         } catch {
             ownProblem = .couldNotUseLibrary(reason: reason(for: error))
+        }
+    }
+}
+
+/// What the window says about a track, in three lines. A line is empty if there is
+/// nothing to say in it.
+public struct NowPlayingLines: Equatable, Sendable {
+    public let title: String
+    /// With the composer, if it is classical music.
+    public let artist: String
+    public let album: String
+
+    init(title: String, artist: String, album: String) {
+        self.title = title
+        self.artist = artist
+        self.album = album
+    }
+
+    /// - Parameter name: The name of the file, for a track that has no title.
+    init(_ tags: Tags?, name: String) {
+        title = tags?.title ?? name
+        album = tags?.album ?? ""
+        let isClassical = tags?.genre?.caseInsensitiveCompare("Classical") == .orderedSame
+        if let artist = tags?.artist, isClassical, let composer = tags?.composer {
+            self.artist = "\(artist) - \(composer)"
+        } else {
+            artist = tags?.artist ?? ""
         }
     }
 }

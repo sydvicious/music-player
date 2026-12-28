@@ -11,6 +11,7 @@ public struct Tags: Equatable, Sendable {
     public var artist: String?
     public var album: String?
     public var albumArtist: String?
+    public var composer: String?
     public var genre: String?
     public var year: Int?
     public var trackNumber: Int?
@@ -22,13 +23,14 @@ public struct Tags: Equatable, Sendable {
 
     public init(
         title: String? = nil, artist: String? = nil, album: String? = nil, albumArtist: String? = nil,
-        genre: String? = nil, year: Int? = nil, trackNumber: Int? = nil, discNumber: Int? = nil,
-        duration: TimeInterval? = nil, format: String? = nil
+        composer: String? = nil, genre: String? = nil, year: Int? = nil, trackNumber: Int? = nil,
+        discNumber: Int? = nil, duration: TimeInterval? = nil, format: String? = nil
     ) {
         self.title = title
         self.artist = artist
         self.album = album
         self.albumArtist = albumArtist
+        self.composer = composer
         self.genre = genre
         self.year = year
         self.trackNumber = trackNumber
@@ -80,7 +82,7 @@ extension Tags {
     }
 
     enum Field {
-        case title, artist, album, albumArtist, genre, year, trackNumber, discNumber
+        case title, artist, album, albumArtist, composer, genre, year, trackNumber, discNumber
     }
 
     /// Sets a field from the text of a tag, unless it is set or the text is of no
@@ -95,6 +97,7 @@ extension Tags {
         case .artist: artist = artist ?? text
         case .album: album = album ?? text
         case .albumArtist: albumArtist = albumArtist ?? text
+        case .composer: composer = composer ?? text
         case .genre: genre = genre ?? Self.genre(from: text)
         case .year: year = year ?? Int(text.prefix(4)).flatMap { $0 > 0 ? $0 : nil }
         case .trackNumber: trackNumber = trackNumber ?? number
@@ -113,8 +116,8 @@ extension Tags {
     }
 
     private static let oldNames: [String: Field] = [
-        "TT2": .title, "TP1": .artist, "TAL": .album, "TP2": .albumArtist, "TCO": .genre, "TYE": .year,
-        "TRK": .trackNumber, "TPA": .discNumber,
+        "TT2": .title, "TP1": .artist, "TAL": .album, "TP2": .albumArtist, "TCM": .composer,
+        "TCO": .genre, "TYE": .year, "TRK": .trackNumber, "TPA": .discNumber,
     ]
 
     private static let fields: [AVMetadataIdentifier: Field] = [
@@ -122,6 +125,7 @@ extension Tags {
         .iTunesMetadataArtist: .artist, .id3MetadataLeadPerformer: .artist,
         .iTunesMetadataAlbum: .album, .id3MetadataAlbumTitle: .album,
         .iTunesMetadataAlbumArtist: .albumArtist, .id3MetadataBand: .albumArtist,
+        .iTunesMetadataComposer: .composer, .id3MetadataComposer: .composer,
         .iTunesMetadataUserGenre: .genre, .id3MetadataContentType: .genre,
         .iTunesMetadataReleaseDate: .year, .id3MetadataRecordingTime: .year, .id3MetadataYear: .year,
         .iTunesMetadataTrackNumber: .trackNumber, .id3MetadataTrackNumber: .trackNumber,

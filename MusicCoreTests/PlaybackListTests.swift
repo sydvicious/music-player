@@ -165,6 +165,142 @@ struct PlaybackListTests {
         #expect(player.status == .playing)
     }
 
+    // MARK: Next and Previous
+
+    @Test func goesToTheNextTrack() async {
+        await add("A", "B", "C")
+        await list.goToNext()
+        #expect(current == "B.mp3")
+        #expect(player.status == .playing)
+    }
+
+    @Test func playsWhenItGoesToATrackWhilePaused() async throws {
+        await add("A", "B", "C")
+        await list.togglePlayPause()
+        await list.goToNext()
+        #expect(current == "B.mp3")
+        #expect(player.status == .playing && engine.isPlaying)
+        await list.togglePlayPause()
+        await list.goToPrevious()
+        #expect(current == "A.mp3")
+        #expect(player.status == .playing && engine.isPlaying)
+    }
+
+    @Test func hasNoNextAfterTheLastTrack() async throws {
+        #expect(!list.canGoToNext)
+        #expect(!list.canGoToPrevious)
+        await add("A", "B")
+        #expect(list.canGoToNext)
+        #expect(list.canGoToPrevious)
+        await list.goToNext()
+        #expect(!list.canGoToNext)
+        #expect(list.canGoToPrevious)
+        await list.goToNext()
+        #expect(current == "B.mp3")
+        #expect(player.status == .playing)
+    }
+
+    @Test func goesBackToTheStartOrToTheTrackBefore() async throws {
+        await add("A", "B")
+        await list.goToNext()
+        engine.time = 3.5
+        await until { player.position == 3.5 }
+        await list.goToPrevious()
+        #expect(current == "B.mp3")
+        #expect(player.position == 0)
+        await until { engine.seeks == [0] }
+        await list.goToPrevious()
+        #expect(current == "A.mp3")
+    }
+
+    @Test func goesToTheTrackBeforeInTheFirstThreeSeconds() async throws {
+        await add("A", "B")
+        await list.goToNext()
+        engine.time = 3
+        await until { player.position == 3 }
+        await list.goToPrevious()
+        #expect(current == "A.mp3")
+    }
+
+    @Test func alwaysRestartsTheFirstTrack() async {
+        await add("A", "B")
+        engine.time = 2
+        await until { player.position == 2 }
+        await list.togglePlayPause()
+        await list.goToPrevious()
+        #expect(current == "A.mp3")
+        #expect(player.position == 0)
+        #expect(player.status == .playing)
+        await until { engine.seeks == [0] && engine.isPlaying }
+    }
+
+    @Test func skipsTracksThatCannotBePlayed() async throws {
+        engine.refuses = ["B.mp3"]
+        await add("A", "B", "C")
+        await list.play(try id("B"))
+        #expect(current == "C.mp3")
+        list.dismissProblem()
+        await list.goToPrevious()
+        #expect(current == "A.mp3")
+        await list.goToNext()
+        #expect(current == "C.mp3")
+        #expect(list.problem == nil)
+        #expect(!list.canGoToNext)
+    }
+
+    /// Going back past one that turns out not to open goes to the one before that.
+    @Test func goesFurtherBackPastATrackThatCannotBeOpened() async throws {
+        await add("A", "B", "C")
+        await list.play(try id("C"))
+        engine.refuses = ["B.mp3"]
+        await list.goToPrevious()
+        #expect(current == "A.mp3")
+        #expect(list.problem == problemWithB)
+    }
+
+    /// Each press counts, even if a slow drive has not opened the last one yet.
+    @Test func goesOnFromATrackThatIsStillOpening() async throws {
+        await add("A", "B", "C")
+        engine.holds = ["B.mp3"]
+        let first = Task { await list.goToNext() }
+        await until { engine.isHolding("B.mp3") }
+        await list.goToNext()
+        #expect(current == "C.mp3")
+        engine.finishOpening("B.mp3")
+        await first.value
+        #expect(current == "C.mp3")
+        #expect(!list.canGoToNext)
+        engine.holds = []
+        await list.goToPrevious()
+        #expect(current == "B.mp3")
+    }
+
+    // MARK: What the panel says
+
+    @Test func saysWhatIsPlaying() async throws {
+        #expect(list.nowPlaying == NowPlayingLines(title: "(no track playing)", artist: "", album: ""))
+        await add("A", "B")
+        #expect(list.nowPlaying == NowPlayingLines(title: "A.mp3", artist: "", album: ""))
+        await list.togglePlayPause()
+        #expect(list.nowPlaying.title == "A.mp3")
+        await list.remove([try id("A")])
+        #expect(list.nowPlaying.title == "(no track playing)")
+    }
+
+    @Test(arguments: [
+        (Tags(title: "T", artist: "A", album: "B"), "T", "A", "B"),
+        (Tags(title: "T"), "T", "", ""),
+        (Tags(artist: "A"), "Song.mp3", "A", ""),
+        (Tags(title: "T", artist: "A", composer: "C", genre: "Rock"), "T", "A", ""),
+        (Tags(title: "T", artist: "A", composer: "C", genre: "Classical"), "T", "A - C", ""),
+        (Tags(title: "T", artist: "A", composer: "C", genre: "classical"), "T", "A - C", ""),
+        (Tags(title: "T", artist: "A", genre: "Classical"), "T", "A", ""),
+        (Tags(title: "T", composer: "C", genre: "Classical"), "T", "", ""),
+    ])
+    func saysWhatTheTagsSay(tags: Tags, title: String, artist: String, album: String) {
+        #expect(NowPlayingLines(tags, name: "Song.mp3") == NowPlayingLines(title: title, artist: artist, album: album))
+    }
+
     // MARK: Getting the next track ready
 
     @Test func getsTheNextTrackReadyWhenOneStarts() async {

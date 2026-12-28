@@ -33,6 +33,9 @@ public protocol PlaybackEngine: Sendable {
 
     func pause() async
 
+    /// From 0, which is silent, to 1. It is the same for every file.
+    func setVolume(_ volume: Double) async
+
     /// Closes the open file, if there is one.
     func close() async
 

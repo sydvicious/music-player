@@ -3,31 +3,42 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //
 
+import AppKit
 import MusicCore
 import SwiftUI
 
 @main
 struct MyMusicLibraryApp: App {
     @State private var list = PlaybackList(
-        player: Player(engine: AVPlayerEngine()),
+        player: Player(engine: AVPlayerEngine(), volume: savedVolume),
         library: Library(file: libraryFile)
     )
     @State private var isChoosing = false
     /// How many times the track that is playing has been asked for.
     @State private var nowPlayingRequests = 0
     @AppStorage("columns") private var columns: TableColumnCustomization<Library.Track>
+    @AppStorage("textSize") private var textSize = TextSize.actual
 
     var body: some Scene {
         // One window, not a WindowGroup: there is one player.
         Window("My Music Library", id: "player") {
             ContentView(list: list, open: open, nowPlayingRequests: nowPlayingRequests, columns: $columns)
+                // The panel is in the title bar. Only here, since the window of a
+                // preview has a title bar of its own.
+                .ignoresSafeArea(edges: .top)
+                .environment(\.textSize, textSize)
+                .background { PlusWithoutShift(size: $textSize) }
+                .onChange(of: list.player.volume) { savedVolume = list.player.volume }
+                .onAppear(perform: keepKeysForTyping)
         }
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open…", action: open)
                     .keyboardShortcut("o")
                     .disabled(isChoosing)
             }
+            ControlsMenu(list: list)
             // In the View menu.
             CommandGroup(before: .toolbar) {
                 Button("Now Playing") { nowPlayingRequests += 1 }
@@ -47,6 +58,8 @@ struct MyMusicLibraryApp: App {
                 Button("Sort by Folder") { list.sorting = nil }
                     .disabled(list.sorting == nil)
                 Divider()
+                TextSizeCommands(size: $textSize)
+                Divider()
             }
         }
     }
@@ -62,6 +75,58 @@ struct MyMusicLibraryApp: App {
             }
         }
     }
+}
+
+/// The same commands as the panel's buttons, with Music.app's keys.
+private struct ControlsMenu: Commands {
+    let list: PlaybackList
+
+    var body: some Commands {
+        CommandMenu("Controls") {
+            Button(list.player.status == .playing ? "Pause" : "Play") { Task { await list.togglePlayPause() } }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(!list.canPlayOrPause)
+            Button("Next") { Task { await list.goToNext() } }
+                .keyboardShortcut(.rightArrow)
+                .disabled(!list.canGoToNext)
+            Button("Previous") { Task { await list.goToPrevious() } }
+                .keyboardShortcut(.leftArrow)
+                .disabled(!list.canGoToPrevious)
+            Divider()
+            Button("Increase Volume", action: list.player.turnUp)
+                .keyboardShortcut(.upArrow)
+                .disabled(list.player.volume >= 1)
+            Button("Decrease Volume", action: list.player.turnDown)
+                .keyboardShortcut(.downArrow)
+                .disabled(list.player.volume <= 0)
+        }
+    }
+}
+
+/// Lets Space and the arrow keys do their usual work in an alert and while the user
+/// types. Otherwise the menu would take them first, and Space would pause the music.
+private func keepKeysForTyping() {
+    guard keyMonitor == nil else { return }
+    let keys: Set<UInt16> = [49, 123, 124, 125, 126]
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        guard keys.contains(event.keyCode), let window = event.window else { return event }
+        if window.sheetParent != nil, !(window is NSSavePanel) {
+            // An alert passes on to the menu what it has no use for, so it only gets
+            // these if one of its buttons has the keyboard.
+            if window.firstResponder is NSControl { window.sendEvent(event) }
+            return nil
+        }
+        guard window is NSPanel || window.firstResponder is NSText else { return event }
+        window.sendEvent(event)
+        return nil
+    }
+}
+
+private var keyMonitor: Any?
+
+private var savedVolume: Double {
+    get { UserDefaults.standard.object(forKey: "volume") as? Double ?? 1 }
+    set { UserDefaults.standard.set(newValue, forKey: "volume") }
 }
 
 /// Where the library is kept, or nil while the app is hosting tests, which must

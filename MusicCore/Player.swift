@@ -31,6 +31,15 @@ public final class Player {
     /// this is already where it is going.
     public private(set) var position: TimeInterval = 0
 
+    /// This app's own, from 0 to 1.
+    public var volume: Double {
+        didSet {
+            let limited = min(max(0, volume), 1)
+            if volume != limited { volume = limited }
+            tellVolume()
+        }
+    }
+
     public var canPlayOrPause: Bool { status == .playing || status == .paused }
     public var canSeek: Bool { canPlayOrPause && duration > 0 }
 
@@ -65,8 +74,18 @@ public final class Player {
     @ObservationIgnored private var isDragging = false
     @ObservationIgnored private var isAtEnd = false
 
-    public init(engine: any PlaybackEngine) {
+    public init(engine: any PlaybackEngine, volume: Double = 1) {
         self.engine = engine
+        self.volume = min(max(0, volume), 1)
+        tellVolume()
+    }
+
+    public func turnUp() { volume = ((volume * 10).rounded() + 1) / 10 }
+    public func turnDown() { volume = ((volume * 10).rounded() - 1) / 10 }
+
+    private func tellVolume() {
+        // Whatever it is by then, so that the last one always counts.
+        Task { await engine.setVolume(volume) }
     }
 
     /// A file that could be opened.
@@ -219,6 +238,13 @@ public final class Player {
         case .noFile, .noFilePlaying:
             break
         }
+    }
+
+    /// Plays the file from its start.
+    func restart() async {
+        guard canPlayOrPause else { return }
+        seek(to: 0)
+        if status == .paused { await togglePlayPause() }
     }
 
     // MARK: Going somewhere else in the file

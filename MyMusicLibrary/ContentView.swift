@@ -7,7 +7,7 @@ import AppKit
 import MusicCore
 import SwiftUI
 
-/// The player's window: the controls, and under them the library's tracks.
+/// The player's window: the playback panel, and under it the library's tracks.
 struct ContentView: View {
     let list: PlaybackList
     /// Asks for files and folders to add to the library.
@@ -20,21 +20,24 @@ struct ContentView: View {
     /// The tracks to remove, if the user says so.
     @State private var removing: Set<Library.Track.ID> = []
     @FocusState private var isListFocused: Bool
+    @Environment(\.textSize) private var textSize
     @State private var scroller = ListScroller()
     /// The last track that played. It stays when that is over.
     @State private var lastPlayed: Library.Track.ID?
 
     var body: some View {
         VStack(spacing: 0) {
-            PlayerControls(list: list)
-                .padding()
+            PlaybackPanel(list: list)
             tracks
                 .background { ListFinder(scroller: scroller) }
                 .focused($isListFocused)
                 .onChange(of: nowPlayingRequests) { showNowPlaying() }
                 .onChange(of: list.currentID) { followTrack() }
+                .onChange(of: textSize) { scroller.fitHeadings(to: textSize) }
+                // There is a new table each time.
+                .task(id: list.arrangement) { scroller.fitHeadings(to: textSize) }
         }
-        .frame(minWidth: 360, minHeight: 320)
+        .frame(minWidth: 480, minHeight: 320)
         .task {
             await list.load()
             openIfEmpty()
@@ -104,13 +107,13 @@ struct ContentView: View {
             TableColumn("Status") { track in
                 Text(track.id == list.currentID ? list.player.statusWords : track.problem?.words ?? "")
             }
-            .width(75)
+            .width(textSize.points(75))
             .customizationID("status")
             .disabledCustomizationBehavior(.visibility)
             TableColumn("Title", sortUsing: TrackComparator(.title)) { track in
                 TagText(list: list, track: track) { $0?.title ?? track.name }
             }
-                .width(min: 80, ideal: 200)
+                .width(min: minWidth(80, ideal: 200), ideal: textSize.points(200))
                 .customizationID(TrackColumn.title.rawValue)
                 .disabledCustomizationBehavior(.visibility)
             column(.artist, ideal: 140) { $0.artist }
@@ -122,6 +125,7 @@ struct ContentView: View {
             column(.genre, ideal: 100) { $0.genre }
             column(.format, ideal: 90) { $0.format }
         }
+        .font(.scaled(.body, textSize))
         .id(list.arrangement)
         .contextMenu(forSelectionType: Library.Track.ID.self) { ids in
             if ids.count == 1, let id = ids.first {
@@ -156,6 +160,13 @@ struct ContentView: View {
         return list.tags(of: track)?.title ?? track.name
     }
 
+    /// How narrow a column can be. SwiftUI makes columns as narrow as this to fit
+    /// them all in the window, so when the text is bigger, it has to leave room for
+    /// it. The list then scrolls sideways.
+    private func minWidth(_ usual: CGFloat, ideal: CGFloat, share: CGFloat = 0.6) -> CGFloat {
+        textSize.rawValue > TextSize.actual.rawValue ? max(usual, textSize.points(ideal * share)) : usual
+    }
+
     private func column(
         _ column: TrackColumn, ideal: CGFloat, alignment: TableColumnAlignment = .automatic,
         text: @escaping (Tags) -> String?
@@ -164,7 +175,9 @@ struct ContentView: View {
             TagText(list: list, track: track) { $0.flatMap(text) ?? "" }
                 .monospacedDigit()
         }
-        .width(min: 30, ideal: ideal)
+        // A number that is cut off is no use.
+        .width(
+            min: minWidth(30, ideal: ideal, share: alignment == .trailing ? 1 : 0.6), ideal: textSize.points(ideal))
         .alignment(alignment)
         .customizationID(column.rawValue)
     }
@@ -198,6 +211,10 @@ private final class ListScroller {
         var middle = table.visibleRect
         middle.origin.y = place.midY - middle.height / 2
         table.scrollToVisible(middle)
+    }
+
+    func fitHeadings(to size: TextSize) {
+        if let table { TableHeadings.fit(table, to: size) }
     }
 
     func noteScroll(_ notification: Notification) {
@@ -296,58 +313,5 @@ extension TrackColumn {
         case .genre: "Genre"
         case .format: "Format"
         }
-    }
-}
-
-/// The file that is open, what it is doing, where it is in the file, and the
-/// button that plays and pauses it.
-private struct PlayerControls: View {
-    let list: PlaybackList
-    private var player: Player { list.player }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            if let fileName = player.fileName {
-                Text(fileName)
-                    .font(.title2)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .multilineTextAlignment(.center)
-            }
-            Text(player.statusWords)
-            HStack {
-                Text(clockTime(player.position))
-                    .accessibilityLabel("Elapsed time")
-                    .accessibilityValue(clockTime(player.position))
-                Slider(
-                    value: Binding { player.position } set: { player.seek(to: $0) },
-                    // A slider needs somewhere to go, even with no file.
-                    in: 0...max(player.duration, 1)
-                ) {
-                    Text("Position")
-                } onEditingChanged: { isDragging in
-                    if isDragging { player.beginDragging() } else { player.endDragging() }
-                }
-                .labelsHidden()
-                .accessibilityValue(clockTime(player.position))
-                Text(clockTime(player.duration))
-                    .accessibilityLabel("Total time")
-                    .accessibilityValue(clockTime(player.duration))
-            }
-            .monospacedDigit()
-            .disabled(!player.canSeek)
-            Button {
-                Task { await list.togglePlayPause() }
-            } label: {
-                if player.status == .playing {
-                    Label("Pause", systemImage: "pause.fill")
-                } else {
-                    Label("Play", systemImage: "play.fill")
-                }
-            }
-            .controlSize(.large)
-            .disabled(!list.canPlayOrPause)
-        }
-        .frame(maxWidth: .infinity)
     }
 }

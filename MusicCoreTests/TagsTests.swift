@@ -17,7 +17,7 @@ struct TagsTests {
     private func expected(_ format: String) -> Tags {
         Tags(
             title: "Café Fantôme", artist: "The Tests", album: "Silence", albumArtist: "Various Tests",
-            genre: "Folk", year: 1973, trackNumber: 3, discNumber: 2, format: format)
+            composer: "Clara Silent", genre: "Folk", year: 1973, trackNumber: 3, discNumber: 2, format: format)
     }
 
     private func expect(_ url: URL, _ expected: Tags, _ location: SourceLocation = #_sourceLocation) async throws {
@@ -32,7 +32,7 @@ struct TagsTests {
     func readsMP3(version: TaggedFile.ID3Version) async throws {
         let url = folder["Song.mp3"]
         try TaggedFile.mp3(at: url, version, [
-            "TIT2": "Café Fantôme", "TPE1": "The Tests", "TALB": "Silence", "TPE2": "Various Tests",
+            "TIT2": "Café Fantôme", "TPE1": "The Tests", "TALB": "Silence", "TPE2": "Various Tests", "TCOM": "Clara Silent",
             "TCON": "Folk", version == .v24 ? "TDRC" : "TYER": "1973", "TRCK": "3/12", "TPOS": "2/2",
         ])
         try await expect(url, expected("MP3"))
@@ -41,7 +41,7 @@ struct TagsTests {
     @Test func readsMP3WithTheOldestTags() async throws {
         let url = folder["Song.mp3"]
         try TaggedFile.mp3(at: url, .v22, [
-            "TT2": "Café Fantôme", "TP1": "The Tests", "TAL": "Silence", "TP2": "Various Tests",
+            "TT2": "Café Fantôme", "TP1": "The Tests", "TAL": "Silence", "TP2": "Various Tests", "TCM": "Clara Silent",
             "TCO": "Folk", "TYE": "1973", "TRK": "3", "TPA": "2",
         ])
         try await expect(url, expected("MP3"))
@@ -63,6 +63,7 @@ struct TagsTests {
             TaggedFile.item(.iTunesMetadataArtist, "The Tests" as NSString),
             TaggedFile.item(.iTunesMetadataAlbum, "Silence" as NSString),
             TaggedFile.item(.iTunesMetadataAlbumArtist, "Various Tests" as NSString),
+            TaggedFile.item(.iTunesMetadataComposer, "Clara Silent" as NSString),
             TaggedFile.item(.iTunesMetadataUserGenre, "Folk" as NSString),
             TaggedFile.item(.iTunesMetadataReleaseDate, "1973-03-01T08:00:00Z" as NSString),
             TaggedFile.item(.iTunesMetadataTrackNumber, Data([0, 0, 0, 3, 0, 12, 0, 0]) as NSData),
@@ -83,7 +84,7 @@ struct TagsTests {
     @Test func readsFLAC() async throws {
         let url = folder["Song.flac"]
         try TaggedFile.flac(at: url, [
-            "TITLE=Café Fantôme", "artist=The Tests", "Album=Silence", "ALBUMARTIST=Various Tests",
+            "TITLE=Café Fantôme", "artist=The Tests", "Album=Silence", "ALBUMARTIST=Various Tests", "COMPOSER=Clara Silent",
             "GENRE=Folk", "DATE=1973-03-01", "TRACKNUMBER=3", "TRACKTOTAL=12", "DISCNUMBER=2",
         ])
         try await expect(url, expected("FLAC"))
@@ -92,13 +93,13 @@ struct TagsTests {
     @Test func readsWAVWithID3() async throws {
         let url = folder["Song.wav"]
         try TaggedFile.wav(at: url, chunk: "id3 ", TaggedFile.id3(.v23, [
-            "TIT2": "Café Fantôme", "TPE1": "The Tests", "TALB": "Silence", "TPE2": "Various Tests",
+            "TIT2": "Café Fantôme", "TPE1": "The Tests", "TALB": "Silence", "TPE2": "Various Tests", "TCOM": "Clara Silent",
             "TCON": "Folk", "TYER": "1973", "TRCK": "3/12", "TPOS": "2/2",
         ]))
         try await expect(url, expected("WAV"))
     }
 
-    /// This kind has no album artist or disc number.
+    /// This kind has no album artist, composer or disc number.
     @Test func readsWAVWithInfo() async throws {
         let url = folder["Song.wav"]
         try TaggedFile.wav(at: url, chunk: "LIST", TaggedFile.info([
@@ -107,6 +108,7 @@ struct TagsTests {
         ]))
         var tags = expected("WAV")
         tags.albumArtist = nil
+        tags.composer = nil
         tags.discNumber = nil
         try await expect(url, tags)
     }

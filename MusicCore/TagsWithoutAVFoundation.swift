@@ -67,7 +67,7 @@ extension Tags {
     private static let comments: [String: Field] = [
         "TITLE": .title, "ARTIST": .artist, "ALBUM": .album,
         "ALBUMARTIST": .albumArtist, "ALBUM ARTIST": .albumArtist,
-        "GENRE": .genre, "DATE": .year, "YEAR": .year,
+        "COMPOSER": .composer, "GENRE": .genre, "DATE": .year, "YEAR": .year,
         "TRACKNUMBER": .trackNumber, "DISCNUMBER": .discNumber,
     ]
 

@@ -54,6 +54,12 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
 - Use Music.app to download tracks, both to read their tags and to play them
   - When we are done with a file, remove the download, if it was downloaded for this.
   - **Downside:** Music.app has to be running.
+- Move the text size setting to the app's preferences, and take out its menu commands and command keys
+- The player can be on any edge of the window
+  - It needs a layout that makes sense vertically, which is also nice for iPhone Duo.
+  - On the Mac, it can also be a detachable window.
+- A bigger square panel (400 pixels?) on the leading side, for the now playing track
+  - It shows the artwork, or a list of the track's metadata if there is no artwork.
 - Watch extensions
 - Investigate a LaunchAgent whose job it is to refresh the library
 - Play .AIFF files

@@ -42,6 +42,17 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Share the search text with other apps, through the system's find pasteboard.
 - *3. Queue* — A queue with a real interface and a design of its own, and the standard controls.
   - A playback panel across the top of the Mac app, as iTunes used to have. On iOS, it will be at the bottom.
+    - Its first version has Previous, Play/Pause and Next in the middle of the window, with the volume on the same row at the right. Under them is a grey box with rounded corners, with the track info, and then the times and slider. The panel is as wide as the window up to 1000 points, and in the middle of a wider one.
+    - The track info is three lines: the title, which is bigger; the artist, or "artist - composer" when the genre is Classical; and the album. A line with nothing to say is blank. With no track, the title is "(no track playing)".
+    - A line that does not fit scrolls slowly from right to left.
+    - The size of all the text in the window can be changed, up to 200%, but not of menus, alerts and file choosers. On the Mac this is the app's own setting, remembered between launches, since macOS does not give its Text Size setting to apps that are not Apple's: View > Make Text Bigger, Make Text Smaller and Actual Size, with `Command-+`, `Command--` and `Command-0`. Later it moves to the app's preferences, and the commands go. On iOS, the text follows the system's setting.
+    - The status is only in the list, not next to the slider. The app's name is only in the menu bar.
+    - It is in the window's title bar, with its buttons on the same row as the close, minimize and zoom buttons.
+    - Previous goes back to the start of the track, or to the track before it within the first 3 seconds.
+    - Next and Previous start playing the track they go to, even if the music was paused.
+    - Next is dimmed on the last track, and Previous always restarts the first one. This will change when looping is supported.
+    - The volume is this app's own, and is remembered between launches.
+    - The standard keyboard commands, below, come with it, in a Controls menu.
   - Track begin, next track, previous track, speed up/down.
   - Volume control.
   - Standard keyboard commands, following Music.app: Space to play or pause, Command-Right and Command-Left for next and previous, Command-Up and Command-Down for volume.

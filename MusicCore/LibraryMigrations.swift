@@ -109,4 +109,10 @@ let libraryMigrations = [
     DELETE FROM track WHERE name LIKE '%.m4p';
     DELETE FROM source WHERE id NOT IN (SELECT source_id FROM track);
     """,
+    """
+    ALTER TABLE track ADD COLUMN composer TEXT;
+    -- Zero is for tags that were read before there were composers. They are read
+    -- once more.
+    UPDATE track SET tags_read_at = 0 WHERE tags_read_at IS NOT NULL;
+    """,
 ]

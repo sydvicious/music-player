@@ -234,6 +234,10 @@ public final class AVPlayerEngine: PlaybackEngine {
         player.pause()
     }
 
+    public func setVolume(_ volume: Double) async {
+        player.volume = Float(volume)
+    }
+
     public func position() async -> TimeInterval {
         let time = player.currentTime()
         return time.isNumeric ? time.seconds : 0

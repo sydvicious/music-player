@@ -19,6 +19,9 @@ public actor Library {
         public let name: String
         /// Nil until they have been read.
         public internal(set) var tags: Tags?
+        /// True if an older version of the app read them, which did not read all that
+        /// this one does.
+        var areTagsOld = false
         /// What is wrong with it, if anything.
         public internal(set) var problem: TrackProblem?
         let folder: Folder
@@ -78,7 +81,8 @@ public actor Library {
     private func tracks(after id: Track.ID) throws -> [Track] {
         try database().rows("""
             SELECT track.id, name, tags_read_at IS NOT NULL, title, artist, album, album_artist, genre, year,
-              track_number, disc_number, duration, format, kind, locator, path, opened_with, source_id, problem
+              track_number, disc_number, duration, format, kind, locator, path, opened_with, source_id, problem,
+              composer, tags_read_at = 0
             FROM track JOIN source ON source.id = source_id WHERE track.id > ? ORDER BY track.id
             """, [.int(id)]) { row in
             let isFile = row.text(13) == MusicSource.Kind.file.rawValue
@@ -91,8 +95,10 @@ public actor Library {
                 id: row.int(0), name: row.text(1) ?? "",
                 tags: row.int(2) == 0 ? nil : Tags(
                     title: row.text(3), artist: row.text(4), album: row.text(5), albumArtist: row.text(6),
-                    genre: row.text(7), year: row.optionalInt(8), trackNumber: row.optionalInt(9),
-                    discNumber: row.optionalInt(10), duration: row.double(11), format: row.text(12)),
+                    composer: row.text(19), genre: row.text(7), year: row.optionalInt(8),
+                    trackNumber: row.optionalInt(9), discNumber: row.optionalInt(10), duration: row.double(11),
+                    format: row.text(12)),
+                areTagsOld: row.int(20) == 1,
                 problem: row.text(18).flatMap(TrackProblem.init),
                 folder: Folder(
                     opened: row.int(16), path: path, source: isFile ? 0 : row.int(17)))
@@ -244,7 +250,9 @@ public actor Library {
         } catch {
             guard !Task.isCancelled, await disk.isDownloaded(url) else { return nil }
             log.error("Could not read the tags of \(url.path(percentEncoded: false), privacy: .public): \(error, privacy: .public)")
-            return FileTags(tags: Tags(), stamp: stamp)
+            // What was read from it before is better than nothing.
+            let areOld = try? database().rows("SELECT tags_read_at = 0 FROM track WHERE id = ?", [.int(id)]) { $0.int(0) == 1 }
+            return areOld?.first == true ? nil : FileTags(tags: Tags(), stamp: stamp)
         }
     }
 
@@ -257,12 +265,12 @@ public actor Library {
                 for (id, file) in batch {
                     let tags = file.tags
                     try database.run("""
-                        UPDATE track SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?, year = ?,
+                        UPDATE track SET title = ?, artist = ?, album = ?, album_artist = ?, composer = ?, genre = ?, year = ?,
                           track_number = ?, disc_number = ?, duration = ?, format = ?, tags_read_at = ?,
                           size = coalesce(?, size), modified_at = coalesce(?, modified_at) WHERE id = ?
                         """, [
                             text(tags.title), text(tags.artist), text(tags.album), text(tags.albumArtist),
-                            text(tags.genre), int(tags.year), int(tags.trackNumber), int(tags.discNumber),
+                            text(tags.composer), text(tags.genre), int(tags.year), int(tags.trackNumber), int(tags.discNumber),
                             tags.duration.map { .double($0) } ?? .null, text(tags.format),
                             .int(Int64(Date.now.timeIntervalSince1970)), int(file.stamp?.size),
                             file.stamp.map { .double($0.modified) } ?? .null, .int(id),

@@ -52,6 +52,7 @@ struct MeasureLibrary {
         show("artist") { $0.artist != nil }
         show("album") { $0.album != nil }
         show("album artist") { $0.albumArtist != nil }
+        show("composer") { $0.composer != nil }
         show("genre") { $0.genre != nil }
         show("year") { $0.year != nil }
         show("track number") { $0.trackNumber != nil }
