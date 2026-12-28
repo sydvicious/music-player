@@ -20,6 +20,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Say in words whether the file is playing or paused. An error in opening or playing a file is shown in a modal alert. After an error in opening, the file that was in the player stays; after an error in playing, the window says "No file playing". For now, the file chooser opens after the alert if the file in the player is paused or there is none; if one is playing, it just keeps playing.
   - Shared code built and tested for iOS as well as the Mac.
 - *2. Folder* — Choose a folder, see its tracks, and play any of them.
+  - The folder is the first file system source, one of the kinds of source that the library is made of.
   - Read existing tags: artist, album artist, title, album and so on.
   - Play MP3, FLAC, AAC, WAV and Apple Lossless, in stereo.
 - *3. Queue* — Play a list of tracks, with the standard controls.
@@ -30,17 +31,24 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Add tracks to the queue; shuffle; loop a track.
   - AirPlay 2.
 - *4. Library* — The app remembers its tracks between launches.
+  - The library is a collection of sources, and every track belongs to one.
+  - Add music files from wherever they are, as file system sources: on the device's own drive, an external drive or a cloud drive.
   - Library database, with files left where they are.
   - Database migrations, from the first version of the database.
   - Find missing files, and notify about them.
 - *5. Browsing* — Find music by album and artist, and see album art.
+  - A column that shows which source each track is from.
 - *6. Playlists and ratings* — Make playlists, and rate tracks from one to five stars.
   - Add playlists to the queue; loop an entire playlist.
 - *7. Smart playlists* — Playlists that fill themselves from rules.
-- *8. Tag editing* — Edit tags, credits and album art in the app.
-  - New tags for credits (musicians, producers, etc.), ideally in the files, and also in the database.
+- *8. The app's own library* — Import music into `~/Music/My Music Library`, which the app keeps organized.
+  - `Import to My Music Library`: choose files or folders, which are cloned if they are on the same volume, and copied if not.
+  - Import from an Apple Music library.
+  - Sort by the first of these that is not blank: sort key, album artist, artist.
+- *9. Tag editing* — Edit tags, credits and album art in the app.
+  - In the app's own library, an edit changes the file if possible, and the database. In any other source, it changes only the database.
+  - New tags for credits (musicians, producers, etc.).
   - User can set album art.
-- *9. Organized copy* — Optionally keep a separate, organized copy of the music files.
 - *10. Release 1.0* — Everything above, finished and shipped on every 1.0 platform.
 
 # Design Decisions
@@ -56,8 +64,11 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 - **Every deliverable ends with a working app.** Each one evolves toward the shipping project, and none is only groundwork.
 - **Local files only in 1.0.** Streaming from a personal server is 2.0.
 - **No file format conversions.** Files are played as they are.
-- **Leaving files in place comes before organized copies.** Both are in 1.0; leaving them alone is simpler, and changes nothing on disk.
-- **Credits live in the database as well as the files.** The database can hold them even where a file cannot.
+- **The library is a collection of sources.** There are three kinds: the app's own library, file system sources, and, from 2.0, streams from another My Music Library. Music can then be used wherever it is.
+- **The app changes only the files in its own library.** Files in any other source are left alone, and edits to their tags are kept in the database.
+- **Leaving files in place comes before the app's own library.** Both are in 1.0; leaving them alone is simpler, and changes nothing on disk.
+- **The app's own library comes before tag editing.** It holds the only files that tag editing may change.
+- **Credits live in the database as well as the files.** The database can hold them even where a file cannot, or may not be changed.
 - **No Core Data, and so no SwiftData, which is built on it.** The 2.0 streaming server will not run on an Apple system, so the library database has to be one that other systems can use.
 - **The database supports migrations.** Its structure will change as features arrive, and ratings, playlists and credits have to survive each change.
 - **No third-party dependencies.** Syd's rule for all his projects.
@@ -65,7 +76,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 
 # Background
 
-- The features come from `Initial Sketch.md`.
+- The features come from `Initial Sketch.md`, and the design of the library from `Music Library Notes.md`.
 - The repo holds only a README and the sketch.
 - The release machinery is adapted from `MarkdownPreviewApp`.
 
@@ -133,16 +144,18 @@ Risks:
 
 ## 4. Library
 
+The library is made of sources. File system sources are to be handled in a similar way to how `photos-go-round` handles them, so its code is worth reading before this deliverable starts. The app's own library and streams are sources too, so the database has to have room for them from the start.
+
 Open questions:
 
 - Which database to use, now that Core Data and SwiftData are ruled out. SQLite used directly is the leading candidate: it comes with Apple's systems, so it adds no dependency, and it works on other systems and from other languages.
-- Whether the library is brought in from Music.app, with its ratings, playlists and play counts, or built from files alone.
 - How the user is notified of missing files.
 - Whether the app watches folders for changes, or scans when asked.
 
 Risks:
 
 - **Recognizing a track again.** If a file is moved, renamed or retagged, its path is not enough to match it to its database record. Ratings and playlists hang off that record, so a wrong match loses them. This decision is hard to change later.
+- **The same file in two sources.** A file can be added where it is and also imported, or be inside two added folders. The library needs a rule for whether that is one track or two.
 - **Missing versus unavailable.** A disconnected drive must not make its whole contents look deleted.
 - **Migrations are ours to write.** Core Data and SwiftData would have handled simple ones. Written as plain SQL, they could also be used by the server.
 - **Schema changes.** From here on there is real data to preserve, so each change needs a tested migration.
@@ -184,33 +197,49 @@ Risks:
 
 - **Rules shape the database.** Fields such as play count and last played exist only if they have been recorded, and recording cannot be backdated. Deciding on them during the library deliverable avoids missing history.
 
-## 8. Tag editing
+## 8. The app's own library
+
+The app's own library is a folder, `~/Music/My Music Library`. The user picks files or folders, and the app clones them if they are on the same volume, or copies them if they are not. It is kept organized in something like the way Music.app does it, but sorted by the first of these that is not blank:
+
+1. Sort key
+2. Album artist
+3. Artist
+
+For compilations, the artist is ignored. A compilation with neither a sort key nor an album artist goes in "Unknown Compilation Tracks".
+
+Importing from an Apple Music library is to have a document of its own.
+
+Open questions:
+
+- How folders and files are named below that first level.
+- Where a track goes that is not on a compilation and has none of the three.
+- Whether files are moved when their tags change.
+- What removing a track from the library does to its file.
+- What comes across from an Apple Music library: ratings, playlists and play counts, or only the files.
+
+Risks:
+
+- **Reaching the Music folder.** The app runs in a sandbox, which does not let it write to `~/Music` by default. It needs either an entitlement for the Music folder or the user's permission, and which one works has to be tested.
+- **iPhone and iPad have no `~/Music`.** The app's own library has to be somewhere else there.
+- **Protected files.** An Apple Music library can hold downloads from the subscription, which only Apple's apps can play. An import has to recognize them and say that they were skipped.
+- **Disk space.** A full copy doubles the space the music uses, although APFS clones avoid that on the same volume.
+- **Interrupted copies.** The library must never point to a half-copied file.
+- **Name collisions.** Two tracks can produce the same name, and some characters in titles are not safe in file names.
+
+## 9. Tag editing
+
+An edit always goes in the database. It also goes in the file if the track is in the app's own library and the file can be changed. Files in other sources are never changed.
 
 Open questions:
 
 - Which credits are supported, and whether each musician's instrument is recorded.
-- Whether edits go to the files at once, or only when asked.
 - Whether album art goes in each file, in the folder, or only in the database.
 
 Risks:
 
-- **This is the deliverable that can damage music files.** Apple's frameworks read tags, but are not known to rewrite them in place for MP3 or FLAC; that is to be confirmed. Without a third-party library, writers for each format are ours to build. Each write should go to a new file, be verified, and only then replace the original, with the audio data shown to be unchanged.
+- **This is the deliverable that can damage music files.** Only the app's own library is at risk, but the user may have deleted the originals after importing them. Apple's frameworks read tags, but are not known to rewrite them in place for MP3 or FLAC; that is to be confirmed. Without a third-party library, writers for each format are ours to build. Each write should go to a new file, be verified, and only then replace the original, with the audio data shown to be unchanged.
+- **The database and the file can disagree.** In every source but the app's own, an edited track's file still holds the old tags. Scanning the file again must not undo the edit.
 - **Credits have no common form.** ID3 and Vorbis comments have conventions for performers and producers; MP4 has less. Other apps may not show what this one writes.
-- **Read-only files.** Files that cannot be written still need their edits kept in the database.
-
-## 9. Organized copy
-
-Open questions:
-
-- Folder and file naming.
-- Whether files are renamed when their tags change.
-- What removing a track from the library does to the copy.
-
-Risks:
-
-- **Disk space.** A full copy doubles the space the library uses, although APFS clones avoid that on the same volume.
-- **Interrupted copies.** The library must never point to a half-copied file.
-- **Name collisions.** Two tracks can produce the same name, and some characters in titles are not safe in file names.
 
 ## 10. Release 1.0
 
@@ -222,5 +251,7 @@ Open questions:
 # References
 
 - `Initial Sketch.md`
+- `Music Library Notes.md`: the design of the library
+- `photos-go-round`: the reference for handling file system sources
 - `TODO.md`: what comes after 1.0
 - `MarkdownPreviewApp`: the reference for the release machinery

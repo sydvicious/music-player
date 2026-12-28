@@ -12,11 +12,15 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
   - **Risk: depending on an online service.** Its terms, limits and coverage are outside our control, and a large library may take a long time to look up.
   - **Risk: privacy.** A lookup tells the service what is in the library.
 
+- Export the library's entries as JSON, or as XML that matches Apple's
+  - **Risk: matching Apple's XML.** Apple may not document it in full, so it would have to be checked against a file that Music.app exported.
+
 ## Version 2.0 - streaming from personal server
 
 - Streaming server
   - It will not run on an Apple OS, and will not be written in Swift, to avoid the risk of using Swift on Linux.
   - **Risk: code written twice.** The apps' Swift code for reading tags and applying smart playlist rules cannot be reused on the server, so the two could disagree. A shared set of test files and expected results would show where they do.
+- `Add My Music Library stream`: use another My Music Library's stream as a source in the library
 - Web Player
 - Apple TV app
   - Support playing from iCloud Drive
