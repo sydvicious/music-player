@@ -7,7 +7,9 @@
 
 - (macOS) Open several music files and folders at once, with or without subfolders. They are added to a library, which the app remembers and shows when it launches. If the library was empty, they start playing. Files and folders can also be dragged onto the window, and the music files stay where they are. Files protected by DRM (`.m4p`) are left out.
 - (macOS) Double-click a track to play it, and the ones after it follow. While a track plays, the next one is made ready, so that playback goes straight on to it. If a track cannot be opened, or fails partway through, an alert says why, and the next one that can be opened plays. A track that turns out not to be playable is removed from the library. One whose file cannot be found stays, since its drive may only be disconnected. A file on a cloud drive that is not on the Mac yet is downloaded before it plays, while the track before it is playing if there is one.
+- (macOS) See each track's title, artist, album, track number, time, album artist, year, genre and format, read from the tags in its file. Tracks are listed by folder, then by disc and track number. Click a column heading to sort by it, and playback follows that order. View > Sort by Folder goes back, and View > Columns hides and shows columns. A file that is only in the cloud shows its file name until it is downloaded to play.
 - (macOS) Remove the selected tracks from the library with Delete or the shortcut menu. Their files are not touched.
+- `Scripts/measure-library.sh`, which measures how fast the app reads and sorts a folder of music, and counts the tracks that have each tag.
 
 ## 0.1
 

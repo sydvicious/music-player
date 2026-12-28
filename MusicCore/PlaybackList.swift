@@ -15,7 +15,12 @@ import Observation
 @MainActor
 @Observable
 public final class PlaybackList {
+    /// In the order that they are shown and played.
     public private(set) var tracks: [Library.Track] = []
+    /// How the tracks are sorted, or nil if they are in folder order.
+    public var sorting: TrackComparator? {
+        didSet { if sorting != oldValue { arrange() } }
+    }
     /// False until the library has been read.
     public private(set) var isLoaded = false
     public let player: Player
@@ -26,6 +31,10 @@ public final class PlaybackList {
     public var canPlayOrPause: Bool { player.canPlayOrPause || !tracks.isEmpty }
 
     @ObservationIgnored private let library: Library
+    /// The same tracks, in the order that they were added.
+    @ObservationIgnored private var added: [Library.Track] = []
+    /// The tracks whose tags are being read.
+    @ObservationIgnored private var reading: Set<Library.Track.ID> = []
     private var openID: Library.Track.ID?
     private var ownProblem: PlaybackProblem?
     /// The track being got ready to follow the open one, or ready already.
@@ -53,9 +62,11 @@ public final class PlaybackList {
     /// Reads the library, and does not play it.
     public func load() async {
         await useLibrary {
-            tracks = try await library.tracks()
+            added = try await library.tracks()
+            arrange()
             isLoaded = true
         }
+        readTagsInBackground(of: Set(added.map(\.id)))
     }
 
     /// Adds the music in these files and folders to the end of the library, and
@@ -73,10 +84,18 @@ public final class PlaybackList {
             return
         }
         await useLibrary {
-            let added = try await library.add(sources)
-            let wasEmpty = tracks.isEmpty
-            tracks += added
-            if wasEmpty { await playFirst(of: tracks) } else { prepareNext() }
+            let new = try await library.add(sources)
+            let wasEmpty = added.isEmpty
+            added += new
+            arrange()
+            if wasEmpty {
+                await findFirstTrack()
+                readTagsInBackground(of: Set(new.map(\.id)))
+                // Another may have been chosen in the meantime.
+                if currentID == nil { await playFirst(of: tracks) }
+            } else {
+                readTagsInBackground(of: Set(new.map(\.id)))
+            }
         }
     }
 
@@ -84,12 +103,12 @@ public final class PlaybackList {
     public func remove(_ ids: Set<Library.Track.ID>) async {
         await useLibrary {
             try await library.remove(ids)
-            tracks.removeAll { ids.contains($0.id) }
+            added.removeAll { ids.contains($0.id) }
             if let openID, ids.contains(openID) {
                 self.openID = nil
                 await player.close()
             }
-            prepareNext()
+            arrange()
         }
     }
 
@@ -114,6 +133,44 @@ public final class PlaybackList {
         player.dismissProblem()
     }
 
+    // MARK: Tags and order
+
+    private func arrange() {
+        tracks = added.inFolderOrder()
+        if let sorting { tracks = tracks.sorted(by: sorting) }
+        prepareNext()
+    }
+
+    /// Reads the tags of the first folder, which say which track is first. If
+    /// that takes too long, the first file will have to do.
+    private func findFirstTrack() async {
+        let folder = added.first?.folder
+        let ids = Set(added.prefix { $0.folder == folder }.map(\.id))
+        readTagsInBackground(of: ids)
+        let latest = ContinuousClock.now + .seconds(2)
+        while !reading.isDisjoint(with: ids), ContinuousClock.now < latest {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Reads the tags of these tracks, if they have not been read.
+    private func readTagsInBackground(of ids: Set<Library.Track.ID>) {
+        let ids = added.filter { ids.contains($0.id) && $0.tags == nil && !reading.contains($0.id) }.map(\.id)
+        guard !ids.isEmpty else { return }
+        reading.formUnion(ids)
+        Task {
+            for await batch in library.readTags(of: ids) {
+                for index in added.indices {
+                    if let tags = batch[added[index].id] { added[index].tags = tags }
+                }
+                arrange()
+            }
+            reading.subtract(ids)
+        }
+    }
+
+    // MARK: Playing in order
+
     private func playNext() async {
         guard let index = tracks.firstIndex(where: { $0.id == openID }) else { return }
         await playFirst(of: Array(tracks[(index + 1)...]))
@@ -132,12 +189,14 @@ public final class PlaybackList {
             opened: { openID = candidates[$0].id }
         )
         prepareNext()
+        // It may only just have been downloaded.
+        if let openID { readTagsInBackground(of: [openID]) }
         await removeUnlessMissing(refused)
     }
 
     /// Downloads and loads the track after the open one, for the engine to go
-    /// straight on to. If that does not work,
-    /// nothing is said until it is time to play it.
+    /// straight on to. If that does not work, nothing is said until it is time to
+    /// play it.
     private func prepareNext() {
         let following = tracks.drop { $0.id != openID }.dropFirst().first
         guard following?.id != next?.id else { return }
@@ -147,9 +206,10 @@ public final class PlaybackList {
             Task { [player] in await player.prepare(nil) }
             return
         }
-        next = (following.id, Task { [library, player] in
+        next = (following.id, Task { [weak self, library, player] in
             await player.prepare(nil)
             guard let url = try? await library.url(of: following.id), !Task.isCancelled else { return }
+            self?.readTagsInBackground(of: [following.id])
             await player.prepare(url, named: following.name)
         })
     }

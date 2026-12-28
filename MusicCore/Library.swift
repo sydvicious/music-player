@@ -15,7 +15,16 @@ private let log = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "lib
 public actor Library {
     public struct Track: Identifiable, Equatable, Sendable {
         public let id: Int64
+        /// The name of its file.
         public let name: String
+        /// Nil until they have been read.
+        public internal(set) var tags: Tags?
+        /// The same for tracks that are listed together, since they are in one
+        /// folder and were opened together.
+        let folder: String
+
+        /// What to call it: the name of its file, if it has no title.
+        public var title: String { tags?.title ?? name }
     }
 
     /// Where a source is now, and the permission to read it.
@@ -26,20 +35,48 @@ public actor Library {
 
     private let file: URL?
     private let disk: any Disk
+    private let readTags: TagReader?
+    private let queue: TaskQueue
     private var openDatabase: Database?
     private var roots: [Int64: Root] = [:]
 
-    /// - Parameter file: The database, which is made if it is not there. If this
-    ///   is nil, the library is only in memory.
-    public init(file: URL?, disk: any Disk = SystemDisk()) {
+    public typealias TagReader = @Sendable (URL) async throws -> Tags
+
+    /// - Parameters:
+    ///   - file: The database, which is made if it is not there. If this is nil,
+    ///     the library is only in memory.
+    ///   - queue: What reads and downloads files.
+    ///   - readTags: Reads the tags of a file. If this is nil, none are read.
+    public init(
+        file: URL?, disk: any Disk = SystemDisk(), queue: TaskQueue = TaskQueue(limit: 4),
+        readTags: TagReader? = { try await Tags(readingFrom: $0) }
+    ) {
         self.file = file
         self.disk = disk
+        self.queue = queue
+        self.readTags = readTags
     }
 
     /// Every track, in the order that they were added.
     public func tracks() throws -> [Track] {
-        try database().rows("SELECT id, name FROM track ORDER BY id") {
-            Track(id: $0.int(0), name: $0.text(1) ?? "")
+        try tracks(after: 0)
+    }
+
+    private func tracks(after id: Track.ID) throws -> [Track] {
+        try database().rows("""
+            SELECT track.id, name, tags_read_at IS NOT NULL, title, artist, album, album_artist, genre, year,
+              track_number, disc_number, duration, format, kind, locator, path, opened_with, source_id
+            FROM track JOIN source ON source.id = source_id WHERE track.id > ? ORDER BY track.id
+            """, [.int(id)]) { row in
+            let isFile = row.text(13) == MusicSource.Kind.file.rawValue
+            let place = (row.text(isFile ? 14 : 15) ?? "") as NSString
+            return Track(
+                id: row.int(0), name: row.text(1) ?? "",
+                tags: row.int(2) == 0 ? nil : Tags(
+                    title: row.text(3), artist: row.text(4), album: row.text(5), albumArtist: row.text(6),
+                    genre: row.text(7), year: row.optionalInt(8), trackNumber: row.optionalInt(9),
+                    discNumber: row.optionalInt(10), duration: row.double(11), format: row.text(12)),
+                folder: "\(isFile ? "files" : "folder") \(row.int(isFile ? 16 : 17)) \(place.deletingLastPathComponent)")
         }
     }
 
@@ -52,9 +89,10 @@ public actor Library {
         var bookmarks: [Database.Value] = []
         for source in sources { bookmarks.append(await bookmark(of: source.url)) }
         let database = try database()
+        let last = try database.rows("SELECT max(id) FROM track") { $0.int(0) }.first ?? 0
         var sourceIDs: [Int64] = []
-        let tracks = try database.transaction {
-            try zip(sources, bookmarks).flatMap { source, bookmark in
+        try database.transaction {
+            for (source, bookmark) in zip(sources, bookmarks) {
                 try database.run(
                     "INSERT INTO source (kind, locator, bookmark, includes_subfolders, added_at) VALUES (?, ?, ?, ?, ?)",
                     [
@@ -64,17 +102,17 @@ public actor Library {
                     ])
                 let sourceID = database.lastInsertedID
                 sourceIDs.append(sourceID)
-                return try zip(source.paths, source.files).map { path, file in
-                    let name = file.lastPathComponent
+                try database.run(
+                    "UPDATE source SET opened_with = ? WHERE id = ?", [.int(sourceIDs[0]), .int(sourceID)])
+                for (path, file) in zip(source.paths, source.files) {
                     try database.run(
                         "INSERT INTO track (source_id, path, name) VALUES (?, ?, ?)",
-                        [.int(sourceID), .text(path), .text(name)])
-                    return Track(id: database.lastInsertedID, name: name)
+                        [.int(sourceID), .text(path), .text(file.lastPathComponent)])
                 }
             }
         }
         for (id, root) in zip(sourceIDs, added) { roots[id] = root }
-        return tracks
+        return try tracks(after: last)
     }
 
     /// Takes tracks out of the library, and leaves their files alone. A source
@@ -92,12 +130,94 @@ public actor Library {
     /// Where a track's file is now. The app can read it from then on. A file in
     /// the cloud is downloaded first.
     public func url(of id: Track.ID) async throws -> URL {
+        let url = try await place(of: id)
+        return try await queue.run(.playback) { [disk] in try await disk.download(url) }
+    }
+
+    /// Where a track's file is now, even if only its name is on this device.
+    private func place(of id: Track.ID) async throws -> URL {
         let found = try database().rows("SELECT source_id, path FROM track WHERE id = ?", [.int(id)]) {
             (source: $0.int(0), path: $0.text(1) ?? "")
         }
         guard let track = found.first else { throw LibraryError.trackNotFound }
         let root = try await root(of: track.source)
-        return try await disk.download(track.path.isEmpty ? root : root.appending(path: track.path))
+        return track.path.isEmpty ? root : root.appending(path: track.path)
+    }
+
+    // MARK: Tags
+
+    /// Reads the tags of these tracks, several at once, and saves them. It gives
+    /// them back in batches, so that a list of them does not change too often.
+    ///
+    /// A file that is not on this device, because it is in the cloud or on a drive
+    /// that is not connected, is left for another time.
+    public nonisolated func readTags(of ids: [Track.ID]) -> AsyncStream<[Track.ID: Tags]> {
+        AsyncStream { batches in
+            let reading = Task {
+                var batch: [Track.ID: Tags] = [:]
+                var lastBatch = ContinuousClock.now
+                await withTaskGroup(of: (Track.ID, Tags?).self) { group in
+                    var left = ids[...]
+                    // The queue decides how many are read at once. This only keeps
+                    // it from having to hold a whole library.
+                    for id in left.prefix(queue.limit * 2) { group.addTask { (id, await self.tags(of: id)) } }
+                    left = left.dropFirst(queue.limit * 2)
+                    for await (id, tags) in group {
+                        if let tags { batch[id] = tags }
+                        if let id = left.popFirst() { group.addTask { (id, await self.tags(of: id)) } }
+                        if !batch.isEmpty, ContinuousClock.now - lastBatch > .milliseconds(500) {
+                            await save(batch)
+                            batches.yield(batch)
+                            batch = [:]
+                            lastBatch = .now
+                        }
+                    }
+                }
+                if !batch.isEmpty {
+                    await save(batch)
+                    batches.yield(batch)
+                }
+                batches.finish()
+            }
+            batches.onTermination = { _ in reading.cancel() }
+        }
+    }
+
+    private func tags(of id: Track.ID) async -> Tags? {
+        guard let readTags, !Task.isCancelled, let url = try? await place(of: id), await disk.isDownloaded(url) else {
+            return nil
+        }
+        do {
+            return try await queue.run(.background) { try await readTags(url) }
+        } catch {
+            guard !Task.isCancelled, await disk.isDownloaded(url) else { return nil }
+            log.error("Could not read the tags of \(url.path(percentEncoded: false), privacy: .public): \(error, privacy: .public)")
+            return Tags()
+        }
+    }
+
+    private func save(_ tags: [Track.ID: Tags]) {
+        func text(_ value: String?) -> Database.Value { value.map { .text($0) } ?? .null }
+        func int(_ value: Int?) -> Database.Value { value.map { .int(Int64($0)) } ?? .null }
+        do {
+            let database = try database()
+            try database.transaction {
+                for (id, tags) in tags {
+                    try database.run("""
+                        UPDATE track SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?, year = ?,
+                          track_number = ?, disc_number = ?, duration = ?, format = ?, tags_read_at = ? WHERE id = ?
+                        """, [
+                            text(tags.title), text(tags.artist), text(tags.album), text(tags.albumArtist),
+                            text(tags.genre), int(tags.year), int(tags.trackNumber), int(tags.discNumber),
+                            tags.duration.map { .double($0) } ?? .null, text(tags.format),
+                            .int(Int64(Date.now.timeIntervalSince1970)), .int(id),
+                        ])
+                }
+            }
+        } catch {
+            // They are read again at the next launch.
+            log.error("Could not save tags: \(error, privacy: .public)")
+        }
     }
 
     private func root(of id: Int64) async throws -> URL {

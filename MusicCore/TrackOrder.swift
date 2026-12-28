@@ -1,0 +1,97 @@
+//
+// Copyright ©2026 Syd Polk. All Rights Reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+//
+
+import Foundation
+
+/// What the list shows about each track.
+public enum TrackColumn: String, CaseIterable, Sendable {
+    case title, artist, album, trackNumber, time, albumArtist, year, genre, format
+}
+
+/// Sorts tracks by one column. A track with nothing in that column comes last,
+/// whichever way the rest are sorted.
+public struct TrackComparator: SortComparator, Sendable {
+    public typealias Compared = Library.Track
+
+    public var column: TrackColumn
+    public var order: SortOrder
+
+    public init(_ column: TrackColumn, order: SortOrder = .forward) {
+        self.column = column
+        self.order = order
+    }
+
+    public func compare(_ one: Library.Track, _ other: Library.Track) -> ComparisonResult {
+        switch column {
+        case .title: compare(one.title, other.title)
+        case .artist: compare(one.tags?.artist, other.tags?.artist)
+        case .album: compare(one.tags?.album, other.tags?.album)
+        case .albumArtist: compare(one.tags?.albumArtist, other.tags?.albumArtist)
+        case .genre: compare(one.tags?.genre, other.tags?.genre)
+        case .format: compare(one.tags?.format, other.tags?.format)
+        case .trackNumber: compare(one.tags?.trackNumber.map(Double.init), other.tags?.trackNumber.map(Double.init))
+        case .year: compare(one.tags?.year.map(Double.init), other.tags?.year.map(Double.init))
+        case .time: compare(one.tags?.duration, other.tags?.duration)
+        }
+    }
+
+    private func compare(_ one: String?, _ other: String?) -> ComparisonResult {
+        compare(one, other) { $0.localizedStandardCompare($1) }
+    }
+
+    private func compare(_ one: Double?, _ other: Double?) -> ComparisonResult {
+        compare(one, other) { $0 < $1 ? .orderedAscending : $0 > $1 ? .orderedDescending : .orderedSame }
+    }
+
+    private func compare<Value>(
+        _ one: Value?, _ other: Value?, by compare: (Value, Value) -> ComparisonResult
+    ) -> ComparisonResult {
+        guard let one else { return other == nil ? .orderedSame : .orderedDescending }
+        guard let other else { return .orderedAscending }
+        return order == .forward ? compare(one, other) : compare(other, one)
+    }
+}
+
+extension [Library.Track] {
+    /// Sorted by a column. Those that are the same in it stay in this order.
+    func sorted(by comparator: TrackComparator) -> [Library.Track] {
+        sortedKeepingTies { comparator.compare($0, $1) }
+    }
+
+    /// By folder, in the order that they were opened, and in each by disc, then
+    /// track number, then file name. These must be in the order of their IDs.
+    func inFolderOrder() -> [Library.Track] {
+        var folders: [[Library.Track]] = []
+        for track in self {
+            if folders.last?.last?.folder == track.folder {
+                folders[folders.count - 1].append(track)
+            } else {
+                folders.append([track])
+            }
+        }
+        return folders.flatMap { folder in
+            folder.sortedKeepingTies { one, other in
+                // Most albums have one disc, and many do not say so.
+                let discs = (one.tags?.discNumber ?? 1, other.tags?.discNumber ?? 1)
+                if discs.0 != discs.1 { return discs.0 < discs.1 ? .orderedAscending : .orderedDescending }
+                let numbers = (one.tags?.trackNumber ?? .max, other.tags?.trackNumber ?? .max)
+                if numbers.0 != numbers.1 { return numbers.0 < numbers.1 ? .orderedAscending : .orderedDescending }
+                return one.name.localizedStandardCompare(other.name)
+            }
+        }
+    }
+
+    private func sortedKeepingTies(
+        _ compare: (Library.Track, Library.Track) -> ComparisonResult
+    ) -> [Library.Track] {
+        enumerated().sorted { one, other in
+            switch compare(one.element, other.element) {
+            case .orderedAscending: true
+            case .orderedDescending: false
+            case .orderedSame: one.offset < other.offset
+            }
+        }.map(\.element)
+    }
+}

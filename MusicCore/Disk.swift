@@ -10,6 +10,9 @@ import Foundation
 public protocol Disk: Sendable {
     /// Whether a file or folder is there and can be read.
     func canRead(_ url: URL) async -> Bool
+    /// Whether what is in a file is on this device, so that reading it downloads
+    /// nothing. It is not if there is no such file.
+    func isDownloaded(_ url: URL) async -> Bool
     /// Gets a file that is in the cloud onto this device, if it is not here yet,
     /// and gives back where it is. This can take as long as the download does.
     func download(_ url: URL) async throws -> URL
@@ -26,6 +29,14 @@ public struct SystemDisk: Disk {
     @concurrent
     public func canRead(_ url: URL) async -> Bool {
         FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false))
+    }
+
+    @concurrent
+    public func isDownloaded(_ url: URL) async -> Bool {
+        var info = stat()
+        guard stat(url.path(percentEncoded: false), &info) == 0 else { return false }
+        // Every kind of cloud drive marks a file that has only its name here.
+        return info.st_flags & UInt32(SF_DATALESS) == 0
     }
 
     /// This asks for the file with a file coordinator, which has whatever keeps

@@ -31,5 +31,27 @@ let libraryMigrations = [
       name      TEXT    NOT NULL,
       UNIQUE (source_id, path)
     );
+    """,
     """
+    -- The first source that was opened at the same time as this one, or its own
+    -- ID. Files that were opened together are listed together.
+    ALTER TABLE source ADD COLUMN opened_with INTEGER;
+    UPDATE source SET opened_with =
+      (SELECT min(other.id) FROM source AS other WHERE other.added_at = source.added_at);
+
+    -- What the file says about itself, as `Tags` has it.
+    ALTER TABLE track ADD COLUMN title        TEXT;
+    ALTER TABLE track ADD COLUMN artist       TEXT;
+    ALTER TABLE track ADD COLUMN album        TEXT;
+    ALTER TABLE track ADD COLUMN album_artist TEXT;
+    ALTER TABLE track ADD COLUMN genre        TEXT;
+    ALTER TABLE track ADD COLUMN year         INTEGER;
+    ALTER TABLE track ADD COLUMN track_number INTEGER;
+    ALTER TABLE track ADD COLUMN disc_number  INTEGER;
+    -- In seconds.
+    ALTER TABLE track ADD COLUMN duration     REAL;
+    ALTER TABLE track ADD COLUMN format       TEXT;
+    -- In seconds since 1970. Null until the tags have been read.
+    ALTER TABLE track ADD COLUMN tags_read_at INTEGER;
+    """,
 ]

@@ -21,16 +21,18 @@ struct PlayerPreview: View {
 
     private let state: State
     @SwiftUI.State private var list: PlaybackList
+    @SwiftUI.State private var columns = TableColumnCustomization<Library.Track>()
 
     init(state: State) {
         self.state = state
         _list = SwiftUI.State(
             initialValue: PlaybackList(
-                player: Player(engine: PreviewEngine(state: state)), library: Library(file: nil)))
+                player: Player(engine: PreviewEngine(state: state)),
+                library: Library(file: nil, disk: PreviewDisk(), readTags: { previewTags[$0.lastPathComponent] ?? Tags() })))
     }
 
     var body: some View {
-        ContentView(list: list) {}
+        ContentView(list: list, open: {}, columns: $columns)
             .task {
                 guard state != .noFile else { return }
                 await list.add([
@@ -41,6 +43,24 @@ struct PlayerPreview: View {
                 if state == .paused { await list.togglePlayPause() }
             }
     }
+}
+
+private nonisolated let previewTags = [
+    "03 The Nutcracker - Trepak.mp3": Tags(
+        title: "Trepak", artist: "Philadelphia Orchestra", album: "The Nutcracker", albumArtist: "Eugene Ormandy",
+        genre: "Classical", year: 1963, trackNumber: 3, duration: 68, format: "MP3"),
+    "02 Salvation is Created.mp3": Tags(
+        title: "Salvation Is Created", artist: "Wind Ensemble", genre: "Classical", trackNumber: 2, duration: 312,
+        format: "Apple Lossless"),
+]
+
+/// Has every file, and none of them is real.
+private nonisolated struct PreviewDisk: Disk {
+    func canRead(_ url: URL) async -> Bool { true }
+    func isDownloaded(_ url: URL) async -> Bool { true }
+    func download(_ url: URL) async throws -> URL { url }
+    func bookmark(for url: URL) async throws -> Data { Data() }
+    func resolve(_ bookmark: Data) async throws -> (url: URL, isStale: Bool) { throw CancellationError() }
 }
 
 /// Makes no sound, and needs no file. It stays 31 seconds into a file that is

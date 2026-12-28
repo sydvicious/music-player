@@ -13,6 +13,7 @@ final class Database {
     enum Value {
         case null
         case int(Int64)
+        case double(Double)
         case text(String)
         case blob(Data)
     }
@@ -23,12 +24,21 @@ final class Database {
 
         func int(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
 
+        /// Nil if there is nothing there, where `int` is 0.
+        func optionalInt(_ column: Int32) -> Int? { isNull(column) ? nil : Int(int(column)) }
+
+        func double(_ column: Int32) -> Double? {
+            isNull(column) ? nil : sqlite3_column_double(statement, column)
+        }
+
+        private func isNull(_ column: Int32) -> Bool { sqlite3_column_type(statement, column) == SQLITE_NULL }
+
         func text(_ column: Int32) -> String? {
             sqlite3_column_text(statement, column).map { String(cString: $0) }
         }
 
         func data(_ column: Int32) -> Data? {
-            guard sqlite3_column_type(statement, column) != SQLITE_NULL else { return nil }
+            guard !isNull(column) else { return nil }
             // There is no pointer to an empty blob.
             guard let bytes = sqlite3_column_blob(statement, column) else { return Data() }
             return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
@@ -133,6 +143,8 @@ final class Database {
             return sqlite3_bind_null(statement, index)
         case .int(let int):
             return sqlite3_bind_int64(statement, index, int)
+        case .double(let double):
+            return sqlite3_bind_double(statement, index, double)
         case .text(let text):
             return sqlite3_bind_text(statement, index, text, -1, copy)
         case .blob(let data):

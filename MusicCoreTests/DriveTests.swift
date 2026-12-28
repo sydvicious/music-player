@@ -20,7 +20,7 @@ struct DriveTests {
 
     init() {
         player = Player(engine: engine)
-        list = PlaybackList(player: player, library: Library(file: nil, disk: disk))
+        list = PlaybackList(player: player, library: Library(file: nil, disk: disk, readTags: nil))
     }
 
     private var current: String? { list.tracks.first { $0.id == list.currentID }?.name }

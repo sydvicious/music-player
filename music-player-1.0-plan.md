@@ -20,13 +20,18 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - Remove the selected tracks from the library, after asking.
   - At launch, show the library, and ask for files only if it is empty. This replaces asking for a file every time.
   - Read existing tags: artist, album artist, title, album and so on.
+  - For a file that stays in the cloud, download it, read its tags, and then remove the download, where the app can do that. It removes only what it downloaded itself. Where it cannot, as may be so for every service but iCloud Drive, wait until the file is downloaded to play. Until its tags are read, a track shows its file name, and the other columns are blank.
+  - A task queue does several things at once, so that disk libraries are read quickly. Reading tags and downloading the current and next tracks go through it, and playback never waits for the rest.
   - A track list with columns for title, artist, album, track number, time, album artist, year, genre and format, and a menu to hide and show them. A file with no title tag shows its file name.
   - List tracks by folder, then by disc and track number, then by file name.
+  - Clicking a column heading sorts by it, and clicking it again reverses the order, with an arrow to show the direction. A View menu command goes back to folder order. Until there is a real queue, playback follows the sorted order.
   - Play any track in the list, and then the ones after it, in the order shown. If one cannot be opened, or fails partway through, show an alert, and then play the next one that can be opened, unless there are none left.
   - When it is time to play a file on a cloud drive that is not on this device, ask its provider to download it, through `NSFileCoordinator`. This is for every provider, not only iCloud Drive.
   - As soon as a track starts, open the next one ahead of time, so that the change between tracks is as seamless as possible. The engine then goes on to it by itself: `AVPlayerEngine` does this with `AVQueuePlayer`.
   - Leave files that cannot be played, such as damaged or DRM-protected ones, out of the library, and say how many were left out. Log each file that cannot be added or played.
   - Play MP3, FLAC, AAC, WAV and Apple Lossless, in stereo.
+  - Keep folders up to date as files in them are added, removed or changed, from `Library Updating Notes.md`. Each folder is checked on its own actor, and a task is queued for each file that differs. A file has changed if its modification date or size has.
+  - Everything is checked at launch. After that, files that are not local are polled for changes, since the system may not report those.
   - Find missing files, and notify about them.
 - *3. Queue* — A queue with a real interface and a design of its own, and the standard controls.
   - Track begin, next track, previous track, speed up/down.
@@ -42,10 +47,13 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 - *6. Smart playlists* — Playlists that fill themselves from rules.
 - *7. The app's own library* — Import music into `~/Music/My Music Library`, which the app keeps organized.
   - `Import to My Music Library`: choose files or folders, which are cloned if they are on the same volume, and copied if not.
+  - Importing a file from a cloud drive downloads it automatically, and copies it.
+  - Cloning and copying go through the same task queue as reading tags and downloading.
   - Import from an Apple Music library.
   - Sort by the first of these that is not blank: sort key, album artist, artist.
 - *8. Tag editing* — Edit tags, credits and album art in the app.
   - In the app's own library, an edit changes the file if possible, and the database. In any other source, it changes only the database.
+  - Third-party code may do the reading and writing of tags. If it is in C or C++, it is built into the app, for the Mac and iOS. TagLib is one to look at.
   - New tags for credits (musicians, producers, etc.).
   - User can set album art.
 - *9. Release 1.0* — Everything above, finished and shipped on every 1.0 platform.
@@ -112,8 +120,8 @@ The tests make their own sample files, silent and with made-up tags, including M
 Open questions:
 
 - How the user is notified of missing files.
-- Whether the app watches folders for changes, or scans when asked.
-- Whether clicking a column heading sorts the list.
+- How often files that are not local are polled.
+- Which cloud services let the app remove a download. This has to be confirmed.
 
 Risks:
 

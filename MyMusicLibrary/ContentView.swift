@@ -11,6 +11,8 @@ struct ContentView: View {
     let list: PlaybackList
     /// Asks for files and folders to add to the library.
     let open: () -> Void
+    /// Which columns are shown, and how wide they are and in what order.
+    @Binding var columns: TableColumnCustomization<Library.Track>
     @State private var selection: Set<Library.Track.ID> = []
     /// The tracks to remove, if the user says so.
     @State private var removing: Set<Library.Track.ID> = []
@@ -53,13 +55,30 @@ struct ContentView: View {
     }
 
     private var tracks: some View {
-        Table(list.tracks, selection: $selection) {
+        Table(
+            list.tracks, selection: $selection,
+            sortOrder: Binding { list.sorting.map { [$0] } ?? [] } set: { list.sorting = $0.first },
+            columnCustomization: $columns
+        ) {
             // In words, so that nothing depends on a color or an icon alone.
             TableColumn("Status") { track in
                 Text(track.id == list.currentID ? list.player.status.words : "")
             }
             .width(60)
-            TableColumn("Name", value: \.name)
+            .customizationID("status")
+            .disabledCustomizationBehavior(.visibility)
+            TableColumn("Title", sortUsing: TrackComparator(.title)) { Text($0.title) }
+                .width(min: 80, ideal: 200)
+                .customizationID(TrackColumn.title.rawValue)
+                .disabledCustomizationBehavior(.visibility)
+            column(.artist, ideal: 140) { $0.artist }
+            column(.album, ideal: 160) { $0.album }
+            column(.trackNumber, ideal: 40, alignment: .trailing) { $0.trackNumber.map(String.init) }
+            column(.time, ideal: 50, alignment: .trailing) { $0.duration.map(clockTime) }
+            column(.albumArtist, ideal: 140) { $0.albumArtist }
+            column(.year, ideal: 45, alignment: .trailing) { $0.year.map(String.init) }
+            column(.genre, ideal: 100) { $0.genre }
+            column(.format, ideal: 90) { $0.format }
         }
         .contextMenu(forSelectionType: Library.Track.ID.self) { ids in
             if ids.count == 1, let id = ids.first {
@@ -76,7 +95,7 @@ struct ContentView: View {
         .onDeleteCommand { removing = selection }
         .alert(
             removing.count == 1
-                ? "Remove “\(list.tracks.first { removing.contains($0.id) }?.name ?? "")” from the library?"
+                ? "Remove “\(list.tracks.first { removing.contains($0.id) }?.title ?? "")” from the library?"
                 : "Remove \(removing.count) tracks from the library?",
             isPresented: Binding { !removing.isEmpty } set: { if !$0 { removing = [] } }
         ) {
@@ -86,6 +105,34 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(removing.count == 1 ? "Its file stays where it is." : "Their files stay where they are.")
+        }
+    }
+}
+
+private func column(
+    _ column: TrackColumn, ideal: CGFloat, alignment: TableColumnAlignment = .automatic,
+    text: @escaping (Tags) -> String?
+) -> some TableColumnContent<Library.Track, TrackComparator> {
+    TableColumn(column.name, sortUsing: TrackComparator(column)) { (track: Library.Track) in
+        Text(track.tags.flatMap(text) ?? "").monospacedDigit()
+    }
+    .width(min: 30, ideal: ideal)
+    .alignment(alignment)
+    .customizationID(column.rawValue)
+}
+
+extension TrackColumn {
+    var name: String {
+        switch self {
+        case .title: "Title"
+        case .artist: "Artist"
+        case .album: "Album"
+        case .trackNumber: "Track"
+        case .time: "Time"
+        case .albumArtist: "Album Artist"
+        case .year: "Year"
+        case .genre: "Genre"
+        case .format: "Format"
         }
     }
 }

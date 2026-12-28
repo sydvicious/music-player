@@ -46,6 +46,10 @@ final class FakeDisk: Disk {
         return !disconnected.contains(drive)
     }
 
+    func isDownloaded(_ url: URL) async -> Bool {
+        !disconnected.contains(drive(of: url)) && !inCloud.contains(url.lastPathComponent)
+    }
+
     func bookmark(for url: URL) async throws -> Data {
         Data(url.path(percentEncoded: false).utf8)
     }
