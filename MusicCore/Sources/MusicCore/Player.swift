@@ -52,30 +52,46 @@ public final class Player {
     /// Opens a file and plays it. Until it is ready, a file that was already
     /// open carries on, and if it cannot be opened, that file stays.
     public func open(_ url: URL) async {
+        await open([url])
+    }
+
+    /// Opens the first of these files that can be opened, and plays it. The
+    /// rest are ignored. If none of them can be, the problem is the first one's.
+    public func open(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
         opens += 1
         let thisOpen = opens
         isOpening = true
-        let access = FileAccess(url)
-        let result: Result<PlayableFile, any Error>
-        do {
-            result = .success(try await engine.open(url))
-        } catch {
-            result = .failure(error)
-        }
-        // Another file was opened while this one was on its way.
-        guard thisOpen == opens else { return }
+        var firstProblem: PlaybackProblem?
+        for url in urls {
+            let access = FileAccess(url)
+            let result: Result<PlayableFile, any Error>
+            do {
+                result = .success(try await engine.open(url))
+            } catch {
+                result = .failure(error)
+            }
+            // Another file was opened while this one was on its way.
+            guard thisOpen == opens else { return }
 
-        isOpening = false
-        let file: PlayableFile
-        do {
-            file = try result.get()
-        } catch {
-            problem = .couldNotOpen(fileName: url.lastPathComponent, reason: reason(for: error))
-            // The file that was open may have failed while this one was on its
-            // way, and been left for this one to replace.
-            if fileName == nil { await engine.close() }
-            return
+            switch result {
+            case .success(let file):
+                isOpening = false
+                await play(file, at: url, access: access)
+                return
+            case .failure(let error):
+                firstProblem = firstProblem
+                    ?? .couldNotOpen(fileName: url.lastPathComponent, reason: reason(for: error))
+            }
         }
+        isOpening = false
+        problem = firstProblem
+        // The file that was open may have failed while these were on their way,
+        // and been left for one of them to replace.
+        if fileName == nil { await engine.close() }
+    }
+
+    private func play(_ file: PlayableFile, at url: URL, access: FileAccess) async {
         forgetFile()
         self.access = access
         fileName = url.lastPathComponent

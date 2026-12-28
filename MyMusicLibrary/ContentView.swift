@@ -58,6 +58,12 @@ struct ContentView: View {
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 360, minHeight: 160)
+        .dropDestination(for: URL.self) { urls, _ in
+            // A link dragged from a web page is a URL too.
+            let files = urls.filter(\.isFileURL)
+            Task { await player.open(files) }
+            return !files.isEmpty
+        }
         .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.audio]) { result in
             // Failing here means that no file was chosen.
             guard let url = try? result.get() else { return }

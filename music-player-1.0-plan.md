@@ -16,7 +16,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - License file, and a copyright and license header on each source file.
   - Open a file; play and pause it with `AVPlayer`, behind an interface that a second engine can also fit.
   - A small player window: file name, play/pause button, elapsed and total time, and a position slider. The music follows the slider as it is dragged.
-  - Open files from the File menu, or by dragging them onto the window. A file starts playing as soon as it opens. For now, the file chooser also opens when the app launches.
+  - Open files from the File menu, or by dragging them onto the window. If several are dropped, the first one that can be opened plays, and the rest are ignored. A file starts playing as soon as it opens. For now, the file chooser also opens when the app launches.
   - Say in words whether the file is playing or paused. An error in opening or playing a file is shown in a modal alert. After an error in opening, the file that was in the player stays; after an error in playing, the window says "No file playing". For now, the file chooser opens after the alert if the file in the player is paused or there is none; if one is playing, it just keeps playing.
   - Shared code built and tested for iOS as well as the Mac.
 - *2. Folder* — Choose a folder, see its tracks, and play any of them.

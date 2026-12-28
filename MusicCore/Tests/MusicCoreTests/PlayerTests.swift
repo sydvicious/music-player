@@ -177,6 +177,55 @@ struct PlayerTests {
         #expect(player.status == .playing)
     }
 
+    // MARK: Several files at once
+
+    @Test func playsTheFirstOfSeveralFiles() async {
+        await player.open([song, other])
+        #expect(player.fileName == "Song.flac")
+        #expect(player.status == .playing)
+        #expect(player.problem == nil)
+    }
+
+    @Test func skipsFilesThatCannotBeOpened() async {
+        engine.refuses = ["Song.flac"]
+        await player.open([song, other])
+        #expect(player.fileName == "Other.mp3")
+        #expect(player.status == .playing)
+        #expect(player.problem == nil)
+    }
+
+    @Test func reportsTheFirstFileWhenNoneCanBeOpened() async {
+        await player.open(URL(filePath: "/Music/Before.mp3"))
+        engine.refuses = ["Song.flac", "Other.mp3"]
+        await player.open([song, other])
+        #expect(player.problem == .couldNotOpen(fileName: "Song.flac", reason: "It is not music."))
+        #expect(player.fileName == "Before.mp3")
+        #expect(player.status == .playing)
+    }
+
+    @Test func doesNothingWithNoFiles() async {
+        await player.open(song)
+        await player.open([])
+        #expect(player.fileName == "Song.flac")
+        #expect(player.status == .playing)
+        #expect(player.problem == nil)
+    }
+
+    /// The rest of the files are not tried once something else is opened.
+    @Test func stopsTryingFilesWhenAnotherIsOpened() async {
+        let last = URL(filePath: "/Music/Last.mp3")
+        engine.refuses = ["Song.flac"]
+        engine.holds = ["Song.flac"]
+        let several = Task { await player.open([song, other]) }
+        await until { engine.isHolding("Song.flac") }
+        await player.open(last)
+        engine.finishOpening("Song.flac")
+        await several.value
+        #expect(player.fileName == "Last.mp3")
+        #expect(engine.openFile == "Last.mp3")
+        #expect(player.problem == nil)
+    }
+
     // MARK: Time and position
 
     @Test func knowsTheTimes() async {
