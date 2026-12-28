@@ -4,15 +4,27 @@
 //
 
 import AVFoundation
-import MusicCore
+import Synchronization
 import Testing
+
+@testable import MusicCore
 
 /// What every engine has to do, with real files. They are silent, and made
 /// here, so nothing is heard and no recording is kept in the repository.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct PlaybackEngineTests {
-    private let engine: any PlaybackEngine = AVPlayerEngine()
+    /// How an engine gets at a file. It buffers those on a network drive itself.
+    enum Reading: CaseIterable {
+        case directly, buffered
+
+        @MainActor var engine: any PlaybackEngine {
+            switch self {
+            case .directly: AVPlayerEngine { _ in nil }
+            case .buffered: AVPlayerEngine { try DiskBytes($0) }
+            }
+        }
+    }
 
     /// Apple's encoders make every format the app plays but MP3.
     enum Format: String, CaseIterable {
@@ -36,8 +48,9 @@ struct PlaybackEngineTests {
         }
     }
 
-    @Test(arguments: Format.allCases)
-    func playsToTheEnd(format: Format) async throws {
+    @Test(arguments: Format.allCases, Reading.allCases)
+    func playsToTheEnd(format: Format, reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(format)
         defer { try? FileManager.default.removeItem(at: file) }
         var events = try await engine.open(file).events.makeAsyncIterator()
@@ -45,8 +58,9 @@ struct PlaybackEngineTests {
         #expect(await events.next() == .finished)
     }
 
-    @Test(arguments: Format.allCases)
-    func goesStraightOnToTheNextFile(format: Format) async throws {
+    @Test(arguments: Format.allCases, Reading.allCases)
+    func goesStraightOnToTheNextFile(format: Format, reading: Reading) async throws {
+        let engine = reading.engine
         let (first, second) = (try silence(.aac), try silence(format))
         defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
         var events = try await engine.open(first).events.makeAsyncIterator()
@@ -56,7 +70,9 @@ struct PlaybackEngineTests {
         #expect(await events.next() == .finished)
     }
 
-    @Test func stopsIfTheNextFileIsTakenBack() async throws {
+    @Test(arguments: Reading.allCases)
+    func stopsIfTheNextFileIsTakenBack(reading: Reading) async throws {
+        let engine = reading.engine
         let (first, second) = (try silence(.wav), try silence(.wav))
         defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
         var events = try await engine.open(first).events.makeAsyncIterator()
@@ -66,7 +82,9 @@ struct PlaybackEngineTests {
         #expect(await events.next() == .finished)
     }
 
-    @Test func stopsWhenItIsSentToTheEnd() async throws {
+    @Test(arguments: Reading.allCases)
+    func stopsWhenItIsSentToTheEnd(reading: Reading) async throws {
+        let engine = reading.engine
         let (first, second) = (try silence(.wav), try silence(.wav))
         defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
         let file = try await engine.open(first)
@@ -81,7 +99,9 @@ struct PlaybackEngineTests {
         try expectWentOn(await events.next(), to: second)
     }
 
-    @Test func keepsTheNextFileReadyWhenAnotherIsOpened() async throws {
+    @Test(arguments: Reading.allCases)
+    func keepsTheNextFileReadyWhenAnotherIsOpened(reading: Reading) async throws {
+        let engine = reading.engine
         let (first, second) = (try silence(.wav), try silence(.wav))
         defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
         _ = try await engine.open(first)
@@ -101,7 +121,9 @@ struct PlaybackEngineTests {
     }
 
     /// The file may have come or been put right since.
-    @Test func opensAFileThatCouldNotBeMadeReady() async throws {
+    @Test(arguments: Reading.allCases)
+    func opensAFileThatCouldNotBeMadeReady(reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
         let elsewhere = file.appendingPathExtension("wav")
@@ -111,7 +133,9 @@ struct PlaybackEngineTests {
         #expect(try await engine.open(file).duration > 0)
     }
 
-    @Test func playsAgainFromTheStart() async throws {
+    @Test(arguments: Reading.allCases)
+    func playsAgainFromTheStart(reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
         var events = try await engine.open(file).events.makeAsyncIterator()
@@ -124,16 +148,18 @@ struct PlaybackEngineTests {
         #expect(ContinuousClock.now - start > .milliseconds(200), "it did not play the file again")
     }
 
-    @Test(arguments: Format.allCases)
-    func knowsHowLongAFileIs(format: Format) async throws {
+    @Test(arguments: Format.allCases, Reading.allCases)
+    func knowsHowLongAFileIs(format: Format, reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(format)
         defer { try? FileManager.default.removeItem(at: file) }
         let duration = try await engine.open(file).duration
         #expect(abs(duration - 1.0 / 3) < 0.06, "it says \(duration) seconds")
     }
 
-    @Test(arguments: Format.allCases)
-    func goesWhereItIsTold(format: Format) async throws {
+    @Test(arguments: Format.allCases, Reading.allCases)
+    func goesWhereItIsTold(format: Format, reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(format)
         defer { try? FileManager.default.removeItem(at: file) }
         _ = try await engine.open(file)
@@ -144,7 +170,9 @@ struct PlaybackEngineTests {
         #expect(abs(await engine.position() - 0.1) < 0.01)
     }
 
-    @Test func movesAsItPlays() async throws {
+    @Test(arguments: Reading.allCases)
+    func movesAsItPlays(reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
         var events = try await engine.open(file).events.makeAsyncIterator()
@@ -154,7 +182,9 @@ struct PlaybackEngineTests {
     }
 
     /// As when the slider is dragged to the end and back.
-    @Test func playsOnAfterGoingToTheEndAndBack() async throws {
+    @Test(arguments: Reading.allCases)
+    func playsOnAfterGoingToTheEndAndBack(reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
         let opened = try await engine.open(file)
@@ -167,14 +197,18 @@ struct PlaybackEngineTests {
         #expect(await events.next() == .finished)
     }
 
-    @Test func refusesAFileThatIsNotAudio() async throws {
+    @Test(arguments: Reading.allCases)
+    func refusesAFileThatIsNotAudio(reading: Reading) async throws {
+        let engine = reading.engine
         let file = temporaryFile("mp3")
         try Data("This is not music.".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         await #expect(throws: (any Error).self) { try await engine.open(file) }
     }
 
-    @Test func closesAFile() async throws {
+    @Test(arguments: Reading.allCases)
+    func closesAFile(reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
         var events = try await engine.open(file).events.makeAsyncIterator()
@@ -185,7 +219,9 @@ struct PlaybackEngineTests {
 
     /// The system's own words for these two are "An unknown error occurred",
     /// and a number.
-    @Test func saysWhyInWordsThatCanBeRead() async throws {
+    @Test(arguments: Reading.allCases)
+    func saysWhyInWordsThatCanBeRead(reading: Reading) async throws {
+        let engine = reading.engine
         let player = Player(engine: engine)
         let notMusic = temporaryFile("mp3")
         try Data("This is not music.".utf8).write(to: notMusic)
@@ -196,11 +232,15 @@ struct PlaybackEngineTests {
         #expect(player.problem?.reason == "The file doesn’t exist.")
     }
 
-    @Test func refusesAFileThatIsNotThere() async {
+    @Test(arguments: Reading.allCases)
+    func refusesAFileThatIsNotThere(reading: Reading) async {
+        let engine = reading.engine
         await #expect(throws: (any Error).self) { try await engine.open(temporaryFile("wav")) }
     }
 
-    @Test func keepsTheFileItHadWhenAnotherCannotBeOpened() async throws {
+    @Test(arguments: Reading.allCases)
+    func keepsTheFileItHadWhenAnotherCannotBeOpened(reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
         var events = try await engine.open(file).events.makeAsyncIterator()
@@ -210,12 +250,88 @@ struct PlaybackEngineTests {
     }
 
     /// Whoever is listening to a file's events is told that there are no more.
-    @Test func endsAFilesEventsWhenAnotherIsOpened() async throws {
+    @Test(arguments: Reading.allCases)
+    func endsAFilesEventsWhenAnotherIsOpened(reading: Reading) async throws {
+        let engine = reading.engine
         let file = try silence(.wav)
         defer { try? FileManager.default.removeItem(at: file) }
         var events = try await engine.open(file).events.makeAsyncIterator()
         _ = try await engine.open(file)
         #expect(await events.next() == nil)
+    }
+
+    // MARK: A drive that is slow, or gone
+
+    @Test func saysWhenItWaitsForTheDrive() async throws {
+        let file = try silence(.wav, seconds: 20)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bytes = SlowBytes(try DiskBytes(file))
+        let engine = AVPlayerEngine { _ in bytes }
+        var events = try await engine.open(file).events.makeAsyncIterator()
+        bytes.become(.stopped)
+        await engine.play()
+        #expect(await events.next() == .buffering(true))
+        let stopped = await engine.position()
+        #expect(stopped < 10)
+        bytes.become(.quick)
+        #expect(await events.next() == .buffering(false))
+        await engine.seek(to: 19.8)
+        while let event = await events.next(), event != .finished {
+            guard case .buffering = event else {
+                Issue.record("it did not play on: \(event)")
+                return
+            }
+        }
+    }
+
+    @Test func failsWhenTheDriveGoesAway() async throws {
+        let file = try silence(.wav, seconds: 20)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bytes = SlowBytes(try DiskBytes(file))
+        let engine = AVPlayerEngine { _ in bytes }
+        var events = try await engine.open(file).events.makeAsyncIterator()
+        bytes.become(.gone)
+        await engine.play()
+        var event = await events.next()
+        while case .buffering = event { event = await events.next() }
+        #expect(event == .failed(reason: "The rest of it could not be read from its drive."))
+    }
+
+    /// What is playing comes first.
+    @Test func readsTheNextFileOnceItHasAllOfThisOne() async throws {
+        let (first, second) = (try silence(.wav, seconds: 20), try silence(.wav))
+        defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
+        let bytes = SlowBytes(try DiskBytes(first))
+        let opened = Mutex<[URL]>([])
+        let engine = AVPlayerEngine { url in
+            opened.withLock { $0.append(url) }
+            return url == first ? bytes : try DiskBytes(url)
+        }
+        _ = try await engine.open(first)
+        bytes.become(.stopped)
+        let preparing = Task { await engine.prepare(second) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(opened.withLock { $0 } == [first])
+        bytes.become(.quick)
+        await preparing.value
+        #expect(opened.withLock { $0 } == [first, second])
+    }
+
+    @Test func doesNotWaitToOpenTheNextFileWhenItIsWantedNow() async throws {
+        let (first, second) = (try silence(.wav, seconds: 20), try silence(.wav))
+        defer { for file in [first, second] { try? FileManager.default.removeItem(at: file) } }
+        let bytes = SlowBytes(try DiskBytes(first))
+        defer { bytes.become(.quick) }
+        let engine = AVPlayerEngine { url in
+            if url == first { return bytes }
+            return try DiskBytes(url)
+        }
+        _ = try await engine.open(first)
+        bytes.become(.stopped)
+        let preparing = Task { await engine.prepare(second) }
+        await Task.yield()
+        #expect(try await engine.open(second).duration > 0)
+        await preparing.value
     }
 
     private func temporaryFile(_ fileExtension: String) -> URL {
@@ -224,19 +340,43 @@ struct PlaybackEngineTests {
             .appendingPathExtension(fileExtension)
     }
 
-    /// A third of a second of silence, in stereo.
-    private func silence(_ format: Format) throws -> URL {
+    /// Silence in stereo, for a third of a second unless told otherwise.
+    private func silence(_ format: Format, seconds: Double = 1.0 / 3) throws -> URL {
         let url = temporaryFile(format.fileExtension)
         let file = try AVAudioFile(forWriting: url, settings: [
             AVFormatIDKey: format.formatID,
             AVSampleRateKey: 44_100,
             AVNumberOfChannelsKey: 2,
         ])
-        let frames: AVAudioFrameCount = 14_700
+        let frames = AVAudioFrameCount(44_100 * seconds)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
         buffer.frameLength = frames
         try file.write(from: buffer)
         file.close()
         return url
+    }
+}
+
+/// A file on a drive that takes its time, stops answering, or goes away.
+private final class SlowBytes: ByteSource {
+    struct Gone: Error {}
+    enum State { case slow, stopped, quick, gone }
+
+    let size: Int
+    private let bytes: any ByteSource
+    private let state = Mutex(State.slow)
+
+    init(_ bytes: any ByteSource) {
+        self.bytes = bytes
+        size = bytes.size
+    }
+
+    func become(_ state: State) { self.state.withLock { $0 = state } }
+
+    func read(_ range: Range<Int>) throws -> Data {
+        if state.withLock({ $0 == .slow }) { Thread.sleep(forTimeInterval: 0.1) }
+        while state.withLock({ $0 == .stopped }) { Thread.sleep(forTimeInterval: 0.01) }
+        if state.withLock({ $0 == .gone }) { throw Gone() }
+        return try bytes.read(range)
     }
 }

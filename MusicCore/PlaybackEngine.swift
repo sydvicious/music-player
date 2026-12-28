@@ -67,6 +67,9 @@ public enum PlaybackEvent: Equatable, Sendable {
     /// It played to its end, and the engine is now playing the file that it was
     /// asked to prepare. The duration is as in `PlayableFile`.
     case wentOn(to: URL, duration: TimeInterval)
+    /// It has to wait for more of the file, from a slow drive, or need not any more.
+    /// It plays on by itself.
+    case buffering(Bool)
     /// It could not go on playing. The reason is for the user to read.
     case failed(reason: String)
 }

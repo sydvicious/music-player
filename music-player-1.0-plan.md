@@ -75,6 +75,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 - **BSD 3-Clause license.** It matches MarkdownPreviewApp, Adventurers and Photos-Go-Round.
 - **Swift 6 language mode and complete strict concurrency everywhere, with Main Actor by default in the app but not in the shared code.** The interface stays simple, and shared playback and tag code is not tied to the main thread.
 - **Two playback engines, `AVPlayer` and `AVAudioEngine`, starting with `AVPlayer`.** Both stay in the app for a long time, until Syd is forced to choose. Some file formats, playback scenarios or platforms may work better in one than the other, and the player should account for that.
+- **The app buffers files on network drives itself.** `AVPlayer` takes a network drive for a local one, and plays silence when it falls behind. The app reads the file straight through into a temporary file, and starts on the next track once it has all of this one. The bytes come through `ByteSource`, which the `AVAudioEngine` engine can use too.
 - **Every deliverable ends with a working app.** Each one evolves toward the shipping project, and none is only groundwork.
 - **Local files only in 1.0.** Streaming from a personal server is 2.0.
 - **No DRM-protected music.** That includes every `.m4p` file. The app does not try to play it, and the notes for the user say so.

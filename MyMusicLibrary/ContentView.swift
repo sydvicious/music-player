@@ -64,7 +64,7 @@ struct ContentView: View {
         ) {
             // In words, so that nothing depends on a color or an icon alone.
             TableColumn("Status") { track in
-                Text(track.id == list.currentID ? list.player.status.words : track.problem?.words ?? "")
+                Text(track.id == list.currentID ? list.player.statusWords : track.problem?.words ?? "")
             }
             .width(75)
             .customizationID("status")
@@ -206,7 +206,7 @@ private struct PlayerControls: View {
                     .truncationMode(.middle)
                     .multilineTextAlignment(.center)
             }
-            Text(player.status.words)
+            Text(player.statusWords)
             HStack {
                 Text(clockTime(player.position))
                     .accessibilityLabel("Elapsed time")

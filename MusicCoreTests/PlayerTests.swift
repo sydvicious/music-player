@@ -34,6 +34,20 @@ struct PlayerTests {
         #expect(engine.isPlaying)
     }
 
+    @Test func saysWhenItIsBuffering() async {
+        await player.open(song)
+        #expect(player.statusWords == "Playing")
+        engine.send(.buffering(true))
+        await until { player.statusWords == "Buffering" }
+        #expect(player.status == .playing)
+        engine.send(.buffering(false))
+        await until { player.statusWords == "Playing" }
+        engine.send(.buffering(true))
+        await until { player.isBuffering }
+        await player.togglePlayPause()
+        #expect(player.statusWords == "Paused")
+    }
+
     @Test func pausesAndPlays() async {
         await player.open(song)
         await player.togglePlayPause()

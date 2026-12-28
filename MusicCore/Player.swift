@@ -15,7 +15,13 @@ private let log = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "pla
 @MainActor
 @Observable
 public final class Player {
-    public private(set) var status = PlaybackStatus.noFile
+    public private(set) var status = PlaybackStatus.noFile {
+        didSet { if status != .playing { isBuffering = false } }
+    }
+    /// True while it would be playing, but has to wait for more of the file.
+    public private(set) var isBuffering = false
+    /// What it is doing, in words.
+    public var statusWords: String { isBuffering ? "Buffering" : status.words }
     public private(set) var fileName: String?
     /// What went wrong with the last file, until it is dismissed.
     public private(set) var problem: PlaybackProblem?
@@ -297,6 +303,8 @@ public final class Player {
             if !isDragging { await stopAtEnd() }
         case .wentOn(let url, let duration):
             await goOn(to: url, duration: duration)
+        case .buffering(let isBuffering):
+            self.isBuffering = isBuffering && status == .playing
         case .failed(let reason):
             guard let fileName, let url else { return }
             log.error("Could not play \(url.path(percentEncoded: false), privacy: .public): \(reason, privacy: .public)")
@@ -334,6 +342,7 @@ public final class Player {
         fileName = next.name
         self.duration = duration
         isDragging = false
+        isBuffering = false
         whenWentOn?()
     }
 

@@ -14,11 +14,13 @@ public final class AVPlayerEngine: PlaybackEngine {
     private enum Problem: LocalizedError {
         case notPlayableAudio
         case unreadable
+        case cutOff
 
         var errorDescription: String? {
             switch self {
             case .notPlayableAudio: "There is nothing in it that this app can play."
             case .unreadable: "It may be damaged, or not be a music file."
+            case .cutOff: "The rest of it could not be read from its drive."
             }
         }
     }
@@ -27,6 +29,8 @@ public final class AVPlayerEngine: PlaybackEngine {
     private struct LoadedFile {
         let asset: AVURLAsset
         let duration: TimeInterval
+        /// What reads it ahead, if it is on a slow drive.
+        let buffer: BufferedFile?
     }
 
     /// The file to follow the open one.
@@ -45,55 +49,98 @@ public final class AVPlayerEngine: PlaybackEngine {
     /// True once the open file has ended, or was sent to its end. The player is
     /// not to go on by itself from there.
     private var isAtEnd = false
-    private var watching: NSKeyValueObservation?
+    private var watching: [NSKeyValueObservation] = []
+    /// The bytes of a file, if it has to be read ahead of the player.
+    private let bytesToBuffer: @Sendable (URL) throws -> (any ByteSource)?
     /// How many times `open` has been called, to tell the latest call from one
     /// that it overtook.
     private var opens = 0
 
-    public init() {
-        player.actionAtItemEnd = .pause
-        // This may be called on any thread, so it only passes the news on.
-        watching = player.observe(\.currentItem) { [weak self] _, _ in
-            Task { @MainActor in self?.goOnIfPlayerDid() }
+    public convenience init() {
+        self.init { url in
+            // One that is in the cloud has been downloaded by now.
+            let values = try url.resourceValues(forKeys: [.volumeIsLocalKey])
+            return values.volumeIsLocal == false ? try DiskBytes(url) : nil
         }
+    }
+
+    init(bytesToBuffer: @escaping @Sendable (URL) throws -> (any ByteSource)?) {
+        self.bytesToBuffer = bytesToBuffer
+        player.actionAtItemEnd = .pause
+        // These may be called on any thread, so they only pass the news on.
+        watching = [
+            player.observe(\.currentItem) { [weak self] _, _ in
+                Task { @MainActor in self?.goOnIfPlayerDid() }
+            },
+            player.observe(\.timeControlStatus) { [weak self] _, _ in
+                Task { @MainActor in self?.sayIfBuffering() }
+            },
+            player.observe(\.reasonForWaitingToPlay) { [weak self] _, _ in
+                Task { @MainActor in self?.sayIfBuffering() }
+            },
+        ]
+    }
+
+    private func sayIfBuffering() {
+        let isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            && player.reasonForWaitingToPlay == .toMinimizeStalls
+        guard let current else { return }
+        // The player would wait for ever. It plays what it has first.
+        if isBuffering, current.file.buffer?.state == .failed {
+            current.events.yield(.failed(reason: reason(for: Problem.cutOff)))
+            return
+        }
+        guard current.isBuffering != isBuffering else { return }
+        current.isBuffering = isBuffering
+        current.events.yield(.buffering(isBuffering))
     }
 
     public func open(_ url: URL) async throws -> PlayableFile {
         opens += 1
         let thisOpen = opens
         let result: Result<LoadedFile, any Error>
-        if let next, next.url == url, case .success(let file) = await next.loading.result {
+        // It may still be waiting for its turn, and now its turn has come.
+        if let next, next.url == url, isDoneReading, case .success(let file) = await next.loading.result {
             result = .success(file)
         } else {
-            result = await Task { try await Self.load(url) }.result
+            result = await Task { try await load(url) }.result
         }
         guard thisOpen == opens else { throw CancellationError() }
 
         let loaded = try result.get()
-        if next?.url == url { next = nil }
+        if next?.url == url {
+            next?.loading.cancel()
+            unqueueNext()
+            next = nil
+        }
         closeFile()
         let (events, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
         let item = AVPlayerItem(asset: loaded.asset)
-        startFile(item, duration: loaded.duration, events: continuation)
+        startFile(item, loaded, events: continuation)
         player.insert(item, after: nil)
         queueNext()
         return PlayableFile(duration: loaded.duration, events: events)
     }
 
     private func startFile(
-        _ item: AVPlayerItem, duration: TimeInterval, events: AsyncStream<PlaybackEvent>.Continuation
+        _ item: AVPlayerItem, _ file: LoadedFile, events: AsyncStream<PlaybackEvent>.Continuation
     ) {
         isAtEnd = false
-        current = OpenFile(item: item, duration: duration, events: events) { [weak self] in
+        current = OpenFile(item: item, file: file, events: events) { [weak self] in
             Task { @MainActor in self?.reachEnd(of: item) }
         }
     }
 
     public func prepare(_ url: URL?) async {
         unqueueNext()
+        next?.loading.cancel()
         next = nil
         guard let url else { return }
-        let loading = Task { try await Self.load(url) }
+        let loading = Task {
+            // What is playing needs the drive more.
+            while !isDoneReading { try await Task.sleep(for: .milliseconds(100)) }
+            return try await load(url)
+        }
         next = NextFile(url: url, loading: loading)
         let result = await loading.result
         // Another may have taken its place while it loaded.
@@ -101,6 +148,9 @@ public final class AVPlayerEngine: PlaybackEngine {
         next?.file = file
         queueNext()
     }
+
+    /// Whether the open file needs no more from its drive.
+    private var isDoneReading: Bool { current?.file.buffer?.state != .reading }
 
     /// Lets the player go on to the next file by itself.
     private func queueNext() {
@@ -127,7 +177,8 @@ public final class AVPlayerEngine: PlaybackEngine {
         player.actionAtItemEnd = .pause
         self.next = nil
         last.events.yield(.wentOn(to: next.url, duration: file.duration))
-        startFile(item, duration: file.duration, events: last.events)
+        startFile(item, file, events: last.events)
+        sayIfBuffering()
     }
 
     private func reachEnd(of item: AVPlayerItem) {
@@ -141,15 +192,32 @@ public final class AVPlayerEngine: PlaybackEngine {
         current.events.yield(.finished)
     }
 
-    private static func load(_ url: URL) async throws -> LoadedFile {
+    private func load(_ url: URL) async throws -> LoadedFile {
+        try await Self.load(url, bytesToBuffer) { [weak self] in
+            Task { @MainActor in self?.sayIfBuffering() }
+        }
+    }
+
+    @concurrent
+    private static func load(
+        _ url: URL, _ bytesToBuffer: @Sendable (URL) throws -> (any ByteSource)?,
+        whenCutOff: @escaping @Sendable () -> Void
+    ) async throws -> LoadedFile {
+        let buffer: BufferedFile?
+        do {
+            buffer = try bytesToBuffer(url).map { try BufferedFile($0, for: url, whenFailed: whenCutOff) }
+        } catch {
+            throw errorReaching(url) ?? error
+        }
         // Without this, the duration of some MP3s is only a guess.
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let asset = buffer?.asset
+            ?? AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         do {
             let isPlayable = try await asset.load(.isPlayable)
             let audio = try await asset.loadTracks(withMediaType: .audio)
             let duration = try await asset.load(.duration)
             guard isPlayable, !audio.isEmpty else { throw Problem.notPlayableAudio }
-            return LoadedFile(asset: asset, duration: duration.isNumeric ? duration.seconds : 0)
+            return LoadedFile(asset: asset, duration: duration.isNumeric ? duration.seconds : 0, buffer: buffer)
         } catch AVError.unknown {
             // It says this of a file that is not music, and of one that is not
             // there, with only a number to tell them apart.
@@ -173,7 +241,7 @@ public final class AVPlayerEngine: PlaybackEngine {
 
     public func seek(to position: TimeInterval) async {
         guard let current else { return }
-        isAtEnd = current.duration > 0 && position >= current.duration
+        isAtEnd = current.file.duration > 0 && position >= current.file.duration
         if isAtEnd { unqueueNext() } else { queueNext() }
         let time = CMTime(seconds: position, preferredTimescale: 90_000)
         _ = await current.item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -184,7 +252,7 @@ public final class AVPlayerEngine: PlaybackEngine {
         next = nil
     }
 
-    private static func errorReaching(_ url: URL) -> (any Error)? {
+    private nonisolated static func errorReaching(_ url: URL) -> (any Error)? {
         do {
             _ = try url.checkResourceIsReachable()
             return nil
@@ -198,6 +266,7 @@ public final class AVPlayerEngine: PlaybackEngine {
         unqueueNext()
         player.removeAllItems()
         current?.stopWatching()
+        current?.file.buffer?.stop()
         current?.events.finish()
         current = nil
     }
@@ -209,17 +278,19 @@ public final class AVPlayerEngine: PlaybackEngine {
     /// to the Main Actor.
     private final class OpenFile {
         let item: AVPlayerItem
-        let duration: TimeInterval
+        let file: LoadedFile
         let events: AsyncStream<PlaybackEvent>.Continuation
+        /// Whether the player was last said to be waiting for more of it.
+        var isBuffering = false
         private var notifications: [any NSObjectProtocol] = []
         private var status: NSKeyValueObservation?
 
         init(
-            item: AVPlayerItem, duration: TimeInterval,
+            item: AVPlayerItem, file: LoadedFile,
             events: AsyncStream<PlaybackEvent>.Continuation, reachedEnd: @escaping @Sendable () -> Void
         ) {
             self.item = item
-            self.duration = duration
+            self.file = file
             self.events = events
             let center = NotificationCenter.default
             notifications = [
