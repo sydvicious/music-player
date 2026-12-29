@@ -8,10 +8,13 @@ import Observation
 import os
 
 private let log = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "library")
+/// What goes wrong with the queue, for finding out why playback did something.
+private let trace = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "queue")
 
-/// The library's tracks, as a window shows them, and the player that plays them
-/// in order. Playback goes on past a track that cannot be played, and stops
-/// after the last one.
+/// The library's tracks, as a window shows them, the queue of what is to play, and
+/// the player that plays it. The queue has the tracks that the user queued by hand,
+/// and then those that follow in the list. Playback goes on past a track that
+/// cannot be played, and stops after the last one.
 ///
 /// A track that turns out not to be playable, or whose file is gone or cannot be
 /// reached, is marked, and skipped for as long as it is.
@@ -20,9 +23,10 @@ private let log = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "lib
 public final class PlaybackList {
     /// In the order that they are shown and played.
     public private(set) var tracks: [Library.Track] = []
-    /// How the tracks are sorted, or nil if they are in folder order.
+    /// How the tracks are sorted, or nil if they are in folder order. The automatic
+    /// section of the queue goes on from what is playing in a new order.
     public var sorting: TrackComparator? {
-        didSet { if sorting != oldValue { arrange(isNewOrder: true) } }
+        didSet { if sorting != oldValue { arrange(isNewOrder: true, isNewSorting: true) } }
     }
     /// Changes when a table should start afresh.
     ///
@@ -40,14 +44,37 @@ public final class PlaybackList {
     public let player: Player
 
     /// The track that the player has open.
-    public var currentID: Library.Track.ID? { player.fileName == nil ? nil : openID }
+    public var currentID: Library.Track.ID? { player.fileName == nil ? nil : queue.current?.track }
     /// What the window says about the track that is playing or paused.
     public var nowPlaying: NowPlayingLines {
-        guard let currentID, let track = tracks.first(where: { $0.id == currentID }) else {
+        guard let currentID, let track = track(currentID) else {
             return NowPlayingLines(title: "(no track playing)", artist: "", album: "")
         }
-        return NowPlayingLines(tags(of: track), name: track.name)
+        return lines(for: track)
     }
+
+    /// What to say about any track, in the same way.
+    public func lines(for track: Library.Track) -> NowPlayingLines {
+        NowPlayingLines(tags(of: track), name: track.name)
+    }
+
+    /// A track that was queued by hand, at one of its places in the queue.
+    public struct QueuedTrack: Identifiable, Equatable, Sendable {
+        public let id: PlayQueue.Entry.ID
+        public let track: Library.Track
+    }
+
+    /// The tracks that were queued by hand, with the next to play first.
+    public var queued: [QueuedTrack] {
+        queue.queued.compactMap { entry in track(entry.track).map { QueuedTrack(id: entry.id, track: $0) } }
+    }
+
+    /// The tracks that follow in the list, which play once none are queued by hand.
+    /// These are only the next few of them.
+    public var automatic: [Library.Track] {
+        queue.automatic(in: order, unplayable: unplayable).compactMap(track)
+    }
+
     public var problem: PlaybackProblem? { ownProblem ?? player.problem }
     public var canPlayOrPause: Bool { player.canPlayOrPause || !tracks.isEmpty }
 
@@ -65,42 +92,107 @@ public final class PlaybackList {
     @ObservationIgnored private var version = 0
     /// The tracks whose tags are being read.
     @ObservationIgnored private var reading: Set<Library.Track.ID> = []
-    private var openID: Library.Track.ID?
+    private var queue = PlayQueue() {
+        didSet { if queue != oldValue { saveSoon() } }
+    }
+    /// The IDs of the tracks, in the order that they are shown.
+    private var order: [Library.Track.ID] = []
+    /// Where each track is in that order.
+    private var places: [Library.Track.ID: Int] = [:]
+    /// The tracks that have something wrong with them.
+    private var unplayable: Set<Library.Track.ID> = []
     private var ownProblem: PlaybackProblem?
-    /// The track that is on its way to being opened, which a slow drive can take a
-    /// while over.
-    private var openingID: Library.Track.ID?
+    /// The steps that are on their way to being taken, since a slow drive can take a
+    /// while to open a track. There are several if the user went on before it had.
+    private var pending: [PlayQueue.Step] = []
     @ObservationIgnored private var openings = 0
-    /// The track being got ready to follow the open one, or ready already.
-    @ObservationIgnored private var next: (id: Library.Track.ID, preparing: Task<Void, Never>)?
+    /// What is being got ready to follow the open track, or is ready already.
+    @ObservationIgnored private var next: (step: PlayQueue.Step, preparing: Task<Void, Never>)?
+    /// The step whose file the player was last given to go on to by itself, and
+    /// that file. The player may go on to it in the moment before it can be told
+    /// that something else follows, or nothing.
+    @ObservationIgnored private var handed: (step: PlayQueue.Step, url: URL)?
+    /// Where the track that was playing at the last launch was left, in seconds,
+    /// until a track has been opened.
+    @ObservationIgnored private var resumeAt: TimeInterval?
+    @ObservationIgnored private var isUnsaved = false
+    @ObservationIgnored private var saving: Task<Void, Never>?
 
-    public init(player: Player, library: Library) {
+    /// - Parameter sorting: The order to start in.
+    public init(player: Player, library: Library, sorting: TrackComparator? = nil) {
         self.player = player
         self.library = library
+        self.sorting = sorting
         player.whenFinished = { [weak self] in await self?.playNext() }
-        player.whenWentOn = { [weak self] in
+        player.whenWentOn = { [weak self] url in
             guard let self else { return }
-            openID = next?.id
+            // Not `next`, which may have changed in the moment before this.
+            guard let handed, handed.url == url else {
+                trace.notice("The player went on to \(player.fileName ?? "nothing", privacy: .public), which it was not given to follow")
+                return
+            }
+            self.handed = nil
+            queue.take(handed.step)
             prepareNext()
         }
         player.whenFailed = { [weak self] url in
-            guard let self, let openID else { return {} }
-            self.openID = nil
+            guard let self, let failed = queue.current?.track else { return {} }
             next = nil
-            let following = tracks.drop { $0.id != openID }.dropFirst()
-            Task { await self.markRefused([(openID, url)]) }
-            return { await self.playFirst(of: self.playable(following), afterProblem: true) }
+            Task { await self.markRefused([(failed, url)]) }
+            return { await self.playFirst(of: self.upcoming, afterProblem: true) }
         }
     }
 
-    /// Reads the library, and does not play it.
+    private func track(_ id: Library.Track.ID) -> Library.Track? { places[id].map { tracks[$0] } }
+
+    /// Reads the library, and does not play it. The queue is as it was left, and so
+    /// is the track that was playing, which is paused.
     public func load() async {
         await useLibrary {
             added = try await library.tracks()
             arrange()
+            let saved = try await library.savedQueue()
+            // Unless something has been played in the meantime.
+            if queue == PlayQueue() {
+                queue = saved.queue
+                queue.keep(of: order) { places[$0] != nil }
+                if let current = queue.current {
+                    resumeAt = saved.position
+                    // Without a word if it cannot be opened: the user did not ask for it.
+                    Task { await playFirst(of: [.current(current)], at: saved.position, paused: true, afterProblem: true) }
+                }
+            }
             isLoaded = true
         }
         readTagsInBackground(of: Set(added.map(\.id)))
+    }
+
+    // MARK: Keeping the queue
+
+    /// Saves the queue, and where the track is, before the app quits. Changes to
+    /// the queue are saved as they are made.
+    public func save() async {
+        saveSoon()
+        await saving?.value
+    }
+
+    /// One at a time, so that the last one is the one that stays.
+    private func saveSoon() {
+        guard isLoaded else { return }
+        isUnsaved = true
+        guard saving == nil else { return }
+        saving = Task {
+            while isUnsaved {
+                isUnsaved = false
+                let position = player.fileName == nil ? resumeAt ?? 0 : player.position
+                do {
+                    try await library.save(queue, position: position)
+                } catch {
+                    log.error("Could not save the queue: \(error, privacy: .public)")
+                }
+            }
+            saving = nil
+        }
     }
 
     /// Adds the music in these files and folders to the end of the library, and
@@ -126,7 +218,7 @@ public final class PlaybackList {
                 await findFirstTrack()
                 readTagsInBackground(of: Set(new.map(\.id)))
                 // Another may have been chosen in the meantime.
-                if currentID == nil { await playFirst(of: tracks) }
+                if currentID == nil { await playFirst(of: order.map(PlayQueue.Step.chosen)) }
             } else {
                 readTagsInBackground(of: Set(new.map(\.id)))
             }
@@ -138,10 +230,7 @@ public final class PlaybackList {
         await useLibrary {
             try await library.remove(ids)
             added.removeAll { ids.contains($0.id) }
-            if let openID, ids.contains(openID) {
-                self.openID = nil
-                await player.close()
-            }
+            if let currentID, ids.contains(currentID) { await player.close() }
             arrange()
         }
     }
@@ -154,42 +243,113 @@ public final class PlaybackList {
         selection.isEmpty || selection == [new] || selection == last.map { [$0] }
     }
 
-    /// Plays a track, or the first one after it that can be opened. If there is
-    /// none, what was playing carries on.
+    /// Plays a track from the list now, or the first one after it that can be
+    /// opened. If there is none, what was playing carries on. The automatic section
+    /// of the queue goes on from it, and what was queued by hand stays.
     public func play(_ id: Library.Track.ID) async {
-        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        guard let place = places[id] else { return }
         // This one is tried whatever is wrong with it, since it may work by now.
-        await playFirst(of: [tracks[index]] + playable(tracks[(index + 1)...]))
+        let after = order[(place + 1)...].filter { !unplayable.contains($0) }
+        await playFirst(of: ([id] + after).map(PlayQueue.Step.chosen))
     }
 
-    /// Pauses or plays. With nothing open, it plays from the top.
+    /// Plays a track that was queued by hand now. The others stay where they are.
+    public func play(queued entry: PlayQueue.Entry.ID) async {
+        guard let entry = queue.queued.first(where: { $0.id == entry }) else { return }
+        await playFirst(of: [.queued(entry)])
+    }
+
+    /// Pauses or plays. With nothing open, it plays the track that was left, or what
+    /// is next, or from the top.
     public func togglePlayPause() async {
         if player.canPlayOrPause {
             await player.togglePlayPause()
-        } else {
-            // If nothing is playable, trying says why.
-            let playable = playable(tracks[...])
-            await playFirst(of: playable.isEmpty ? tracks : playable)
+            // Where it is now.
+            saveSoon()
+            return
         }
+        var steps = upcoming
+        var place: TimeInterval = 0
+        if let current = queue.current, !unplayable.contains(current.track) {
+            steps.insert(.current(current), at: 0)
+            place = resumeAt ?? 0
+        }
+        // If nothing is playable, trying says why.
+        if steps.isEmpty { steps = (playable.isEmpty ? order : playable).map(PlayQueue.Step.chosen) }
+        await playFirst(of: steps, at: place)
+    }
+
+    // MARK: Queuing by hand
+
+    /// Puts tracks at the top of those queued by hand, in the order of the list.
+    /// With nothing playing, the queue starts.
+    public func playNext(_ ids: Set<Library.Track.ID>) async {
+        queue.playNext(inOrder(ids))
+        await startIfNothingIsPlaying()
+    }
+
+    /// Puts tracks at the bottom of those queued by hand, in the order of the list.
+    /// With nothing playing, the queue starts.
+    public func addToQueue(_ ids: Set<Library.Track.ID>) async {
+        queue.addToQueue(inOrder(ids))
+        await startIfNothingIsPlaying()
+    }
+
+    /// Plays from the top of what was queued by hand, unless a track is playing,
+    /// paused or on its way. The first is tried whatever is wrong with it, since it
+    /// may work by now.
+    private func startIfNothingIsPlaying() async {
+        guard currentID == nil, pending.isEmpty, let first = queue.queued.first else {
+            prepareNext()
+            return
+        }
+        await playFirst(of: [.queued(first)] + upcoming.filter { $0 != .queued(first) })
+    }
+
+    /// Moves queued tracks to before the one that is at an index now, or to the
+    /// bottom if the index is the count.
+    public func moveQueued(_ entries: Set<PlayQueue.Entry.ID>, to index: Int) {
+        queue.move(entries, to: index)
+        prepareNext()
+    }
+
+    public func moveQueuedToTop(_ entries: Set<PlayQueue.Entry.ID>) { moveQueued(entries, to: 0) }
+    public func moveQueuedToBottom(_ entries: Set<PlayQueue.Entry.ID>) { moveQueued(entries, to: queue.queued.count) }
+
+    /// Takes tracks out of the queue. They stay in the library.
+    public func removeQueued(_ entries: Set<PlayQueue.Entry.ID>) {
+        queue.remove(entries)
+        prepareNext()
+    }
+
+    private func inOrder(_ ids: Set<Library.Track.ID>) -> [Library.Track.ID] {
+        ids.filter { places[$0] != nil }.sorted { places[$0]! < places[$1]! }
     }
 
     // MARK: Next and Previous
 
-    public var canGoToNext: Bool { place.map { tracks[($0 + 1)...].contains { $0.problem == nil } } ?? false }
-    public var canGoToPrevious: Bool { place != nil }
+    public var canGoToNext: Bool {
+        let planned = planned
+        return planned.current != nil && planned.next(in: order, unplayable: unplayable) != nil
+    }
+
+    public var canGoToPrevious: Bool { planned.current != nil }
 
     /// Plays the next track, even if the one before it was paused.
     public func goToNext() async {
-        guard let place else { return }
-        await playFirst(of: playable(tracks[(place + 1)...]))
+        let planned = planned
+        guard planned.current != nil else { return }
+        await playFirst(of: planned.upcoming(in: order, unplayable: unplayable))
     }
 
-    /// Plays the track from its start again, or the one before it if this has only
-    /// just started. The first track always starts again.
+    /// Plays the track from its start again, or the one that played before it if
+    /// this has only just started. The first track that was played always starts
+    /// again.
     public func goToPrevious() async {
-        guard let place else { return }
-        let before = Array(playable(tracks[..<place]).reversed())
-        let hasJustStarted = openingID != nil || player.position <= 3
+        let planned = planned
+        guard planned.current != nil else { return }
+        let before = planned.played.reversed().filter { !unplayable.contains($0.track) }.map(PlayQueue.Step.played)
+        let hasJustStarted = !pending.isEmpty || player.position <= 3
         if hasJustStarted, !before.isEmpty {
             await playFirst(of: before)
         } else {
@@ -197,12 +357,16 @@ public final class PlaybackList {
         }
     }
 
-    /// Where Next and Previous go from. That is the track on its way, if there is
-    /// one, so that pressing twice goes two tracks.
-    private var place: Int? {
-        guard let id = openingID ?? currentID else { return nil }
-        return tracks.firstIndex { $0.id == id }
+    /// The queue as it will be once the track that is on its way has opened. Next
+    /// and Previous go from there, so that pressing twice goes two tracks.
+    private var planned: PlayQueue {
+        pending.reduce(into: queue) { $0.take($1) }
     }
+
+    /// Everything that could play next, in order.
+    private var upcoming: [PlayQueue.Step] { queue.upcoming(in: order, unplayable: unplayable) }
+
+    private var playable: [Library.Track.ID] { order.filter { !unplayable.contains($0) } }
 
     public func dismissProblem() {
         ownProblem = nil
@@ -214,11 +378,19 @@ public final class PlaybackList {
     /// The tags of a track in the list, as soon as they have been read.
     public func tags(of track: Library.Track) -> Tags? { newTags[track.id] ?? track.tags }
 
-    /// - Parameter isNewOrder: True if most tracks may change places.
-    private func arrange(isNewOrder: Bool = false) {
+    /// - Parameters:
+    ///   - isNewOrder: True if most tracks may change places.
+    ///   - isNewSorting: True if the user changed how the tracks are sorted.
+    private func arrange(isNewOrder: Bool = false, isNewSorting: Bool = false) {
         let wasEmpty = tracks.isEmpty
         let arranged = added.inFolderOrder()
+        let lastOrder = order
         tracks = sorting.map { arranged.sorted(by: $0) } ?? arranged
+        order = tracks.map(\.id)
+        places = Dictionary(uniqueKeysWithValues: zip(order, order.indices))
+        unplayable = Set(tracks.lazy.filter { $0.problem != nil }.map(\.id))
+        queue.keep(of: lastOrder) { places[$0] != nil }
+        if isNewSorting { queue.listChangedOrder(to: order) }
         newTags = [:]
         let isFilled = wasEmpty && !tracks.isEmpty
         if isFilled || (isNewOrder && tracks.count > 2_000) { arrangement += 1 }
@@ -272,61 +444,67 @@ public final class PlaybackList {
     // MARK: Playing in order
 
     private func playNext() async {
-        guard let index = tracks.firstIndex(where: { $0.id == openID }) else { return }
-        await playFirst(of: playable(tracks[(index + 1)...]))
+        await playFirst(of: upcoming)
     }
 
-    private func playable(_ tracks: ArraySlice<Library.Track>) -> [Library.Track] {
-        tracks.filter { $0.problem == nil }
-    }
-
-    /// Plays the first of these tracks that can be opened. There is one alert,
-    /// for the first that cannot be, and none if there has just been a problem.
-    private func playFirst(of candidates: [Library.Track], afterProblem: Bool = false) async {
-        guard !candidates.isEmpty else { return }
+    /// Plays the first of these steps whose track can be opened, and takes it in
+    /// the queue. There is one alert, for the first that cannot be, and none if
+    /// there has just been a problem.
+    /// - Parameters:
+    ///   - place: Where to start in the first of them, in seconds.
+    ///   - paused: True to open the track and not play it.
+    private func playFirst(
+        of steps: [PlayQueue.Step], at place: TimeInterval = 0, paused: Bool = false, afterProblem: Bool = false
+    ) async {
+        guard !steps.isEmpty else { return }
         openings += 1
         let thisOpening = openings
-        openingID = candidates[0].id
+        // Those that were on their way are passed by, as if they had played.
+        let before = pending
+        pending = before + [steps[0]]
         var refused: [(Library.Track.ID, URL?)] = []
         await player.open(
-            candidates.map { [library] track in
-                Player.Candidate(name: track.name) { try await library.url(of: track.id) }
+            steps.map { [library] step in
+                let id = step.track
+                return Player.Candidate(name: track(id)?.name ?? "") { try await library.url(of: id) }
             },
-            afterProblem: afterProblem,
+            at: place, paused: paused, afterProblem: afterProblem,
             refused: {
-                refused.append((candidates[$0].id, $1))
-                if $0 + 1 < candidates.count { openingID = candidates[$0 + 1].id }
+                refused.append((steps[$0].track, $1))
+                if $0 + 1 < steps.count { pending = before + [steps[$0 + 1]] }
             },
             opened: {
-                openID = candidates[$0].id
-                openingID = nil
+                for step in before + [steps[$0]] { queue.take(step) }
+                pending = []
+                resumeAt = nil
             }
         )
-        if thisOpening == openings { openingID = nil }
+        if thisOpening == openings { pending = [] }
         prepareNext()
         // It may only just have been downloaded.
-        if let openID { readTagsInBackground(of: [openID]) }
-        if let openID, added.contains(where: { $0.id == openID && $0.problem != nil }) { await mark(openID, nil) }
+        if let currentID { readTagsInBackground(of: [currentID]) }
+        if let currentID, unplayable.contains(currentID) { await mark(currentID, nil) }
         await markRefused(refused)
     }
 
-    /// Downloads and loads the track after the open one, for the engine to go
-    /// straight on to. If that does not work, nothing is said until it is time to
+    /// Downloads and loads the track that follows the open one, for the engine to
+    /// go straight on to. If that does not work, nothing is said until it is time to
     /// play it.
     private func prepareNext() {
-        let following = tracks.drop { $0.id != openID }.dropFirst().first { $0.problem == nil }
-        guard following?.id != next?.id else { return }
+        let following = currentID == nil ? nil : queue.next(in: order, unplayable: unplayable)
+        guard following != next?.step else { return }
         next?.preparing.cancel()
-        guard let following else {
+        guard let following, let track = track(following.track) else {
             next = nil
             Task { [player] in await player.prepare(nil) }
             return
         }
-        next = (following.id, Task { [weak self, library, player] in
+        next = (following, Task { [weak self, library, player] in
             await player.prepare(nil)
-            guard let url = try? await library.url(of: following.id), !Task.isCancelled else { return }
-            self?.readTagsInBackground(of: [following.id])
-            await player.prepare(url, named: following.name)
+            guard let url = try? await library.url(of: track.id), !Task.isCancelled else { return }
+            self?.readTagsInBackground(of: [track.id])
+            self?.handed = (following, url)
+            await player.prepare(url, named: track.name)
         })
     }
 
@@ -396,6 +574,7 @@ public final class PlaybackList {
     }
 
     private func check(_ sources: [Int64]) async {
+        guard !sources.isEmpty else { return }
         await withTaskGroup(of: Library.Check?.self) { group in
             var left = sources[...]
             func checkNext() {
@@ -445,7 +624,7 @@ public final class PlaybackList {
                 tracks = try await library.tracks()
             } while before != version
             // What was got ready may be somewhere else now.
-            if let id = next?.id, added.first(where: { $0.id == id })?.name != tracks.first(where: { $0.id == id })?.name {
+            if let id = next?.step.track, added.first(where: { $0.id == id })?.name != tracks.first(where: { $0.id == id })?.name {
                 next?.preparing.cancel()
                 next = nil
             }

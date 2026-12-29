@@ -240,9 +240,10 @@ private struct PositionSlider: View {
             .controlSize(.mini)
             .accessibilityValue(clockTime(player.position))
             .disabled(!player.canSeek)
-            Text(clockTime(player.duration))
-                .accessibilityLabel("Total time")
-                .accessibilityValue(clockTime(player.duration))
+            // Counting down, as the time on the left counts up.
+            Text(clockTimeLeft(at: player.position, of: player.duration))
+                .accessibilityLabel("Time left")
+                .accessibilityValue(clockTime(max(0, player.duration - player.position)))
         }
         .font(.scaled(.caption1, textSize))
         .monospacedDigit()

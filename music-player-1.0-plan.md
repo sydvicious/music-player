@@ -24,7 +24,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
   - A task queue does as many things at once as there are cores, so that disk libraries are read quickly. Reading tags and downloading the current and next tracks go through it, and playback never waits for the rest.
   - A track list with columns for title, artist, album, track number, time, album artist, year, genre and format, and a menu to hide and show them. A file with no title tag shows its file name.
   - List tracks by folder, then by disc and track number, then by file name.
-  - Clicking a column heading sorts by it, and clicking it again reverses the order, with an arrow to show the direction. A View menu command goes back to folder order. Until there is a real queue, playback follows the sorted order.
+  - Clicking a column heading sorts by it, and clicking it again reverses the order, with an arrow to show the direction. A View menu command goes back to folder order. The automatic section of the queue follows the sorted order.
   - Play any track in the list, and then the ones after it, in the order shown. If one cannot be opened, or fails partway through, show an alert, and then play the next one that can be opened, unless there are none left.
   - When it is time to play a file on a cloud drive that is not on this device, ask its provider to download it, through `NSFileCoordinator`. This is for every provider, not only iCloud Drive.
   - As soon as a track starts, open the next one ahead of time, so that the change between tracks is as seamless as possible. The engine then goes on to it by itself: `AVPlayerEngine` does this with `AVQueuePlayer`.
@@ -47,17 +47,28 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
     - A line that does not fit scrolls slowly from right to left.
     - The size of all the text in the window can be changed, up to 200%, but not of menus, alerts and file choosers. On the Mac this is the app's own setting, remembered between launches, since macOS does not give its Text Size setting to apps that are not Apple's: View > Make Text Bigger, Make Text Smaller and Actual Size, with `Command-+`, `Command--` and `Command-0`. Later it moves to the app's preferences, and the commands go. On iOS, the text follows the system's setting.
     - The status is only in the list, not next to the slider. The app's name is only in the menu bar.
+    - The number at the right of the timeline shows how much time is left, not the length of the track.
     - It is in the window's title bar, with its buttons on the same row as the close, minimize and zoom buttons.
-    - Previous goes back to the start of the track, or to the track before it within the first 3 seconds.
+    - Previous goes back to the start of the track, or, within the first 3 seconds, to the track that played before it.
     - Next and Previous start playing the track they go to, even if the music was paused.
-    - Next is dimmed on the last track, and Previous always restarts the first one. This will change when looping is supported.
+    - Next is dimmed when nothing is left to play, in the queue or the list, and Previous always restarts the first track that was played. This will change when looping is supported.
     - The volume is this app's own, and is remembered between launches.
     - The standard keyboard commands, below, come with it, in a Controls menu.
   - Track begin, next track, previous track, speed up/down.
   - Volume control.
   - Standard keyboard commands, following Music.app: Space to play or pause, Command-Right and Command-Left for next and previous, Command-Up and Command-Down for volume.
   - The keyboard's built-in play/pause, next and previous keys, through Apple's Now Playing system.
-  - Add tracks to the queue; shuffle; loop a track.
+  - The play queue, from `Play Queue.md`: the tracks queued up by hand, and then the automatic section.
+    - Shuffle and looping come next, and then files that are not in the library.
+    - On the Mac, it is a panel on the right of the window, beside the library, and it can be hidden.
+    - "Play Next" puts tracks at the top of the queued-up section, and "Add to Queue" puts them at the bottom.
+    - Items can be dragged from the library to the queue, which has the same effect as "Play Next".
+    - When tracks are dragged to the queue and nothing is playing, playback starts.
+    - Double-clicking a track in the library plays it now, and fills the automatic section with the tracks after it in the list. The tracks queued up by hand stay, and play before the automatic section.
+    - Double-clicking a track in the queued-up section plays it now, and the others stay. In the automatic section, playback jumps ahead to the track and carries on from there.
+    - The automatic section always shows the next 20 tracks. Playback goes on through the whole list.
+    - The queue is still there after quitting: both sections, the tracks that have been played, and the current track at the point where it was left. Nothing plays until the user presses Play.
+  - Shuffle; loop a track.
   - AirPlay 2.
 - *4. Browsing* — Find music by album and artist, and see album art.
   - A column that shows which source each track is from.
@@ -165,7 +176,6 @@ The queue is to be an interface element in its own right, so its design comes fi
 Open questions:
 
 - Whether "speed up-down" means playback rate, or fast-forward and rewind.
-- Whether the queue survives quitting.
 - What shuffle does to tracks added after it is turned on.
 
 Risks:

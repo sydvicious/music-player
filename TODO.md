@@ -73,3 +73,7 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
   - This probably should be an app preference.
 - Flag possible duplicate tracks and skip them when shuffling
   - Some kind of interface for noticing/management
+- Use foundation models to transcribe lyrics, since we don't have access to Apple's set
+- An interface for managing sources
+- Handle unmounted volumes better
+  - Tracks stay marked "Unavailable" for up to 10 minutes after their drive is connected again, and playback and the queue skip them until then.

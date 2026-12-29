@@ -4,6 +4,10 @@
 //
 
 import AVFoundation
+import os
+
+/// What goes wrong in the player, for finding out why playback stopped.
+private let log = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "engine")
 
 /// Plays files with `AVQueuePlayer`, which belongs to the Main Actor, and so
 /// this does too. It is the kind of `AVPlayer` that can be given the next file
@@ -27,6 +31,8 @@ public final class AVPlayerEngine: PlaybackEngine {
 
     /// A file with everything known that is needed to play it.
     private struct LoadedFile {
+        /// The name of the file, for the log.
+        let name: String
         let asset: AVURLAsset
         let duration: TimeInterval
         /// What reads it ahead, if it is on a slow drive.
@@ -217,7 +223,9 @@ public final class AVPlayerEngine: PlaybackEngine {
             let audio = try await asset.loadTracks(withMediaType: .audio)
             let duration = try await asset.load(.duration)
             guard isPlayable, !audio.isEmpty else { throw Problem.notPlayableAudio }
-            return LoadedFile(asset: asset, duration: duration.isNumeric ? duration.seconds : 0, buffer: buffer)
+            return LoadedFile(
+                name: url.lastPathComponent, asset: asset, duration: duration.isNumeric ? duration.seconds : 0,
+                buffer: buffer)
         } catch AVError.unknown {
             // It says this of a file that is not music, and of one that is not
             // there, with only a number to tell them apart.
@@ -305,12 +313,29 @@ public final class AVPlayerEngine: PlaybackEngine {
                     forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: nil
                 ) { notification in
                     let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error
+                    log.notice("\(file.name, privacy: .public) failed to play to its end: \(String(describing: error), privacy: .public)")
                     events.yield(.failed(reason: reason(for: error)))
                 },
+                // Only for the log.
+                center.addObserver(
+                    forName: AVPlayerItem.playbackStalledNotification, object: item, queue: nil
+                ) { notification in
+                    guard let item = notification.object as? AVPlayerItem else { return }
+                    let time = item.currentTime()
+                    let loaded = item.loadedTimeRanges.map(\.timeRangeValue)
+                        .map { "\(Int($0.start.seconds))–\(Int($0.end.seconds)) s" }.joined(separator: ", ")
+                    log.notice("\(file.name, privacy: .public) stalled at \(time.isNumeric ? time.seconds : -1). The player has [\(loaded, privacy: .public)]")
+                },
+                center.addObserver(
+                    forName: AVPlayerItem.newErrorLogEntryNotification, object: item, queue: nil
+                ) { _ in log.notice("\(file.name, privacy: .public) has a new entry in the player's error log") },
             ]
             // It may have failed already, while it was the next one.
             status = item.observe(\.status, options: .initial) { item, _ in
-                if item.status == .failed { events.yield(.failed(reason: reason(for: item.error))) }
+                if item.status == .failed {
+                    log.notice("The item of \(file.name, privacy: .public) failed: \(String(describing: item.error), privacy: .public)")
+                    events.yield(.failed(reason: reason(for: item.error)))
+                }
             }
         }
 

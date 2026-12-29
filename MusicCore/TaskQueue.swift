@@ -24,6 +24,10 @@ public actor TaskQueue {
     private var waiting: [(id: Int, turn: CheckedContinuation<Void, any Error>)] = []
     private var lastID = 0
 
+    /// How many things it is doing, and how many wait their turn. For tests, which
+    /// would otherwise have to wait a while and hope.
+    var counts: (running: Int, waiting: Int) { (running, waiting.count) }
+
     public init(limit: Int = ProcessInfo.processInfo.activeProcessorCount) {
         self.limit = limit
     }

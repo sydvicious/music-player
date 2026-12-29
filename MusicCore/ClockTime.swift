@@ -15,3 +15,12 @@ public func clockTime(_ seconds: TimeInterval) -> String {
         ? "\(hours):\(twoDigits(minutes)):\(twoDigits(whole % 60))"
         : "\(minutes):\(twoDigits(whole % 60))"
 }
+
+/// How much of a track is left, as a clock counts down: "-0:52". It goes by whole
+/// seconds, as `clockTime` does, so that the time so far and the time left add up
+/// to the length of the track. With no track, it is "0:00".
+public func clockTimeLeft(at position: TimeInterval, of duration: TimeInterval) -> String {
+    guard duration.isFinite, duration > 0 else { return clockTime(0) }
+    let soFar = position.isFinite ? max(0, Int(position)) : 0
+    return "-" + clockTime(TimeInterval(max(0, Int(duration) - soFar)))
+}

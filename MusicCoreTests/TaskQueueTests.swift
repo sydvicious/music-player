@@ -29,11 +29,14 @@ struct TaskQueueTests {
     private let queue = TaskQueue(limit: 2)
     private let work = Work()
 
-    /// Starts something, and returns once the queue has it.
+    /// Starts something, and returns once the queue is doing it or has it waiting.
     @discardableResult
     private func start(_ name: String, _ priority: TaskQueue.Priority = .background) async throws -> Task<Void, any Error> {
+        let before = await queue.counts
         let task = Task { [queue, work] in try await queue.run(priority) { await work.do(name) } }
-        try await Task.sleep(for: .milliseconds(20))
+        while !work.isDoing(name), await queue.counts.waiting == before.waiting {
+            try await Task.sleep(for: .milliseconds(1))
+        }
         return task
     }
 
@@ -63,8 +66,12 @@ struct TaskQueueTests {
         try await start("Song", .playback)
         #expect(work.isDoing("Song"))
         // The background makes room for it.
+        let before = await queue.counts
         work.finish("A")
-        try await Task.sleep(for: .milliseconds(20))
+        while await queue.counts == before { try await Task.sleep(for: .milliseconds(1)) }
+        let after = await queue.counts
+        #expect(after.running == 2)
+        #expect(after.waiting == 1, "C still waits")
         #expect(!work.isDoing("C"))
         work.finish("Song")
         await until { work.isDoing("C") }

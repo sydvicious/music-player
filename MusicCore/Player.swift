@@ -46,8 +46,8 @@ public final class Player {
     /// Called when a file has played to its end.
     @ObservationIgnored var whenFinished: (() async -> Void)?
     /// Called when the engine has gone on by itself to the file it was asked to
-    /// get ready, at the moment that this shows it.
-    @ObservationIgnored var whenWentOn: (() -> Void)?
+    /// get ready, at the moment that this shows it. It is given that file.
+    @ObservationIgnored var whenWentOn: ((URL) -> Void)?
     /// Called when a file that was open could not go on playing. It gives back
     /// what to do next, which is not done if another file was already on its way.
     @ObservationIgnored var whenFailed: ((URL) -> (() async -> Void))?
@@ -56,6 +56,9 @@ public final class Player {
     @ObservationIgnored private var url: URL?
     /// The file that the engine is to go on to by itself.
     @ObservationIgnored private var next: (url: URL, name: String)?
+    /// The last file that was to follow the open one. The engine may go on to it in
+    /// the moment before it can be told that nothing is to follow any more.
+    @ObservationIgnored private var lastNext: (url: URL, name: String)?
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var opens = 0
@@ -115,6 +118,9 @@ public final class Player {
     /// the problem is the first one's.
     ///
     /// - Parameters:
+    ///   - place: Where to start in the first file, in seconds from its start, for one
+    ///     that was left there. A file that was left at its end starts again.
+    ///   - paused: True to open the file and not play it.
     ///   - afterProblem: True if a problem led to this, so that it is not followed
     ///     by another.
     ///   - refused: Called with the index of each file that could not be opened,
@@ -123,6 +129,8 @@ public final class Player {
     ///     moment that it takes the place of the one before it.
     public func open(
         _ candidates: [Candidate],
+        at place: TimeInterval = 0,
+        paused: Bool = false,
         afterProblem: Bool = false,
         refused: (Int, URL?) -> Void = { _, _ in },
         opened: (Int) -> Void = { _ in }
@@ -151,7 +159,7 @@ public final class Player {
             case .success(let file):
                 isOpening = false
                 opened(index)
-                await play(file, at: url, named: candidate.name)
+                await play(file, at: url, named: candidate.name, from: index == 0 ? place : 0, paused: paused)
                 return
             case .failure(let error):
                 let place = url?.path(percentEncoded: false) ?? candidate.name
@@ -169,18 +177,27 @@ public final class Player {
         if fileName == nil { await engine.close() }
     }
 
-    private func play(_ file: PlayableFile, at url: URL?, named name: String) async {
+    private func play(
+        _ file: PlayableFile, at url: URL?, named name: String, from place: TimeInterval, paused: Bool
+    ) async {
         forgetFile()
         self.url = url
         fileName = name
         duration = file.duration
-        status = .playing
+        status = paused ? .paused : .playing
         listening = Task { [weak self] in
             for await event in file.events {
                 guard !Task.isCancelled else { return }
                 await self?.handle(event)
             }
         }
+        let thisOpen = opens
+        if place > 0, place < duration {
+            position = place
+            await engine.seek(to: place)
+        }
+        // It may have been paused or played, or closed, in the meantime.
+        guard thisOpen == opens, status == .playing else { return }
         await engine.play()
         follow()
     }
@@ -189,6 +206,7 @@ public final class Player {
     /// there can be. `nil` is for no file.
     func prepare(_ url: URL?, named name: String = "") async {
         next = url.map { ($0, name) }
+        if let next { lastNext = next }
         if !isDragging { await engine.prepare(url) }
     }
 
@@ -217,6 +235,7 @@ public final class Player {
         destination = nil
         isDragging = false
         isAtEnd = false
+        lastNext = nil
     }
 
     /// Pauses, or plays from where it is, or from the start if that is the end.
@@ -357,19 +376,23 @@ public final class Player {
         seeks += 1
         position = 0
         destination = nil
-        guard let next, next.url == url else {
+        // With nothing to follow, it went on before it could be told so, and that
+        // file is the one that is playing.
+        guard let file = next ?? lastNext, file.url == url else {
+            log.notice("The engine went on to \(url.lastPathComponent, privacy: .public), and \(self.next?.name ?? "nothing", privacy: .public) was to follow, so that is opened instead")
             // What is to follow changed at the last moment, so that is opened.
             isAtEnd = true
             await stopAtEnd()
             return
         }
-        self.next = nil
+        next = nil
+        lastNext = nil
         self.url = url
-        fileName = next.name
+        fileName = file.name
         self.duration = duration
         isDragging = false
         isBuffering = false
-        whenWentOn?()
+        whenWentOn?(url)
     }
 
     /// Keeps the position up to date for as long as the file plays.

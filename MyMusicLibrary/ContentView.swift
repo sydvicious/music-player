@@ -7,9 +7,11 @@ import AppKit
 import MusicCore
 import SwiftUI
 
-/// The player's window: the playback panel, and under it the library's tracks.
+/// The player's window: the playback panel, and under it the library's tracks,
+/// with the play queue at their right.
 struct ContentView: View {
     let list: PlaybackList
+    let showsQueue: Bool
     /// Asks for files and folders to add to the library.
     let open: () -> Void
     /// Goes up each time the user asks to see the track that is playing.
@@ -24,20 +26,31 @@ struct ContentView: View {
     @State private var scroller = ListScroller()
     /// The last track that played. It stays when that is over.
     @State private var lastPlayed: Library.Track.ID?
+    /// How wide the queue is, in points.
+    @AppStorage("queueWidth") private var queueWidth = 280.0
+    /// How wide it was when the user began to drag its edge.
+    @State private var widthBeforeDrag: Double?
 
     var body: some View {
         VStack(spacing: 0) {
             PlaybackPanel(list: list)
-            tracks
-                .background { ListFinder(scroller: scroller) }
-                .focused($isListFocused)
-                .onChange(of: nowPlayingRequests) { showNowPlaying() }
-                .onChange(of: list.currentID) { followTrack() }
-                .onChange(of: textSize) { scroller.fitHeadings(to: textSize) }
-                // There is a new table each time.
-                .task(id: list.arrangement) { scroller.fitHeadings(to: textSize) }
+            HStack(spacing: 0) {
+                tracks
+                    .background { ListFinder(scroller: scroller) }
+                    .focused($isListFocused)
+                    .onChange(of: nowPlayingRequests) { showNowPlaying() }
+                    .onChange(of: list.currentID) { followTrack() }
+                    .onChange(of: textSize) { scroller.fitHeadings(to: textSize) }
+                    // There is a new table each time.
+                    .task(id: list.arrangement) { scroller.fitHeadings(to: textSize) }
+                    .frame(minWidth: 480)
+                if showsQueue {
+                    queueEdge
+                    QueuePanel(list: list).frame(width: queueWidth)
+                }
+            }
         }
-        .frame(minWidth: 480, minHeight: 320)
+        .frame(minHeight: 320)
         .task {
             await list.load()
             openIfEmpty()
@@ -97,9 +110,32 @@ struct ContentView: View {
         }
     }
 
+    /// The line between the library and the queue. Dragging it makes the queue wider
+    /// or narrower.
+    private var queueEdge: some View {
+        Divider()
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(.rect)
+                    .pointerStyle(.columnResize)
+                    .gesture(
+                        DragGesture(coordinateSpace: .global)
+                            .onChanged { drag in
+                                let before = widthBeforeDrag ?? queueWidth
+                                widthBeforeDrag = before
+                                queueWidth = min(max(200, before - drag.translation.width), 600)
+                            }
+                            .onEnded { _ in widthBeforeDrag = nil }
+                    )
+            }
+            // Over the lists on either side of it.
+            .zIndex(1)
+    }
+
     private var tracks: some View {
         Table(
-            list.tracks, selection: $selection,
+            of: Library.Track.self, selection: $selection,
             sortOrder: Binding { list.sorting.map { [$0] } ?? [] } set: { list.sorting = $0.first },
             columnCustomization: $columns
         ) {
@@ -124,6 +160,11 @@ struct ContentView: View {
             column(.year, ideal: 45, alignment: .trailing) { $0.year.map(String.init) }
             column(.genre, ideal: 100) { $0.genre }
             column(.format, ideal: 90) { $0.format }
+        } rows: {
+            // Dragged to the queue, a track plays next.
+            ForEach(list.tracks) { track in
+                TableRow(track).draggable(TrackDrag(id: track.id))
+            }
         }
         .font(.scaled(.body, textSize))
         .id(list.arrangement)
@@ -132,6 +173,9 @@ struct ContentView: View {
                 Button("Play") { Task { await list.play(id) } }
             }
             if !ids.isEmpty {
+                Button("Play Next") { Task { await list.playNext(ids) } }
+                Button("Add to Queue") { Task { await list.addToQueue(ids) } }
+                Divider()
                 Button("Remove from Library…") { removing = ids }
             }
         } primaryAction: { ids in

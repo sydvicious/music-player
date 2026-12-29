@@ -21,8 +21,8 @@ final class FakeDisk: Disk {
     private(set) var slow: Set<String> = []
     /// How many times a source was looked for again.
     private(set) var searches = 0
-    /// The names of files in the cloud that are not on this device yet. They
-    /// are downloaded when `answer` is called.
+    /// The names of files in the cloud that are not on this device yet. Those
+    /// that are being waited for are downloaded when `answer` is called.
     var inCloud: Set<String> = []
     /// The names of files in the cloud that cannot be downloaded.
     var cannotDownload: Set<String> = []
@@ -33,14 +33,20 @@ final class FakeDisk: Disk {
     private var files: [String: [MusicFile]] = [:]
     private var lastSize = 0
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// The names of the files in the cloud that are being waited for.
+    private var downloading: Set<String> = []
 
     var isWaiting: Bool { !waiting.isEmpty }
 
     func slowDown(_ drive: String) { slow.insert(drive) }
 
-    /// Answers everything that is waiting, and is slow no longer.
+    /// Answers everything that is waiting, and is slow no longer. The files are
+    /// here at once, and not when those that waited go on, so that an ask for one
+    /// of them in between does not wait for an answer that has been given.
     func answer() {
         slow = []
+        inCloud.subtract(downloading)
+        downloading = []
         let waiting = waiting
         self.waiting = []
         for one in waiting { one.resume() }
@@ -100,8 +106,8 @@ final class FakeDisk: Disk {
     func download(_ url: URL) async throws -> URL {
         let name = url.lastPathComponent
         if inCloud.contains(name) {
+            downloading.insert(name)
             await withCheckedContinuation { waiting.append($0) }
-            inCloud.remove(name)
         }
         guard !cannotDownload.contains(name) else { throw Offline() }
         return url

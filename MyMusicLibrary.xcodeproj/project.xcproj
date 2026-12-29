@@ -69,6 +69,7 @@
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "MyMusicLibrary-Info.plist",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.music",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "Copyright ©2026 Syd Polk. All Rights Reserved.",
         "LD_RUNPATH_SEARCH_PATHS": [

@@ -135,6 +135,20 @@ struct DriveTests {
         #expect(list.problem == nil)
     }
 
+    /// The stand-in for a disk has a file as soon as it answers. A track is often
+    /// asked for twice, to play and to follow the one that is playing, and the
+    /// second ask must not wait for an answer that has already been given.
+    @Test func theDiskHasAFileAsSoonAsItAnswers() async throws {
+        disk.inCloud = ["2.mp3", "3.mp3"]
+        let url = URL(filePath: "/Volumes/Remote/Album/2.mp3")
+        let first = Task { try await disk.download(url) }
+        await until { disk.isWaiting }
+        disk.answer()
+        #expect(disk.inCloud == ["3.mp3"], "only the one that was waited for")
+        _ = try await disk.download(url)
+        _ = try await first.value
+    }
+
     /// There may only be no connection just now, so it is not unplayable.
     @Test func goesOnPastAFileThatCannotBeDownloaded() async throws {
         await add("Local", "1.mp3")

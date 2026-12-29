@@ -6,6 +6,14 @@
 ## 0.3
 
 - (macOS) The app has an icon: the first bassoon note of *The Rite of Spring*. It follows the system's light, dark, tinted and clear icon styles.
+- (macOS) A play queue, in a panel at the right of the window. Under "Up Next" are the tracks that were queued by hand, which play first, from the top, and leave the queue as they play. Under "Then, from the Library" are the next 20 tracks that follow in the library, in the order that it is sorted in, which play once the others have. View > Hide Queue hides the panel, and dragging its edge makes it wider or narrower.
+- (macOS) Play Next puts tracks at the top of the queue, and Add to Queue at the bottom. Both are in the menu that a right-click on tracks opens. Dragging tracks from the library to the queue is the same as Play Next. If nothing is playing, queuing tracks starts playback. Queued tracks can be dragged to another place, moved to the top or the bottom, and removed.
+- (macOS) Double-clicking a track in the library plays it now, and the queue goes on from it down the library. The tracks that were queued by hand stay. Double-clicking a queued track plays it now, and the others stay.
+- (macOS) Previous goes back through the tracks that have played, to the first of them, and no longer to the track above in the list. A track that is left that way is next in the queue again.
+- (macOS) The number at the right of the timeline is the time that is left, counting down, and no longer the length of the track.
+- (macOS) Fixed: a track on a network drive could go silent, stop, or give way to the next track partway through. The app handed the system's player a whole file at once, and now hands it over a piece at a time.
+- (macOS) The queue is remembered. At launch it is as it was left, with the track that was playing paused at the same place. How the library is sorted is remembered too.
+- A library that this version has opened cannot be opened by 0.2 or older.
 
 ## 0.2
 

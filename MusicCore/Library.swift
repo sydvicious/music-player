@@ -246,7 +246,14 @@ public actor Library {
         }
         let stamp = await disk.stamp(of: url)
         do {
-            return FileTags(tags: try await queue.run(.background) { try await readTags(url) }, stamp: stamp)
+            let start = ContinuousClock.now
+            let tags = try await queue.run(.background) { try await readTags(url) }
+            let took = ContinuousClock.now - start
+            // For finding out what else is using a drive while a track plays from it.
+            if took > .seconds(1) {
+                log.notice("Reading the tags of \(url.lastPathComponent, privacy: .public) took \(took, privacy: .public), with the wait for its turn")
+            }
+            return FileTags(tags: tags, stamp: stamp)
         } catch {
             guard !Task.isCancelled, await disk.isDownloaded(url) else { return nil }
             log.error("Could not read the tags of \(url.path(percentEncoded: false), privacy: .public): \(error, privacy: .public)")

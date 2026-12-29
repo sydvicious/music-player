@@ -280,6 +280,53 @@ struct PlayerTests {
 
     // MARK: Time and position
 
+    // MARK: Opening a file where it was left
+
+    @Test func opensAFilePausedWhereItWasLeft() async {
+        await player.open([Player.Candidate(song)], at: 40, paused: true)
+        #expect(player.status == .paused)
+        #expect(player.fileName == "Song.flac")
+        #expect(player.duration == 100)
+        #expect(player.position == 40)
+        #expect(engine.seeks == [40])
+        #expect(!engine.isPlaying)
+        await player.togglePlayPause()
+        #expect(player.status == .playing)
+        #expect(engine.isPlaying)
+        #expect(engine.seeks == [40], "it plays on from there")
+    }
+
+    @Test func playsAFileFromWhereItWasLeft() async {
+        await player.open([Player.Candidate(song)], at: 40)
+        #expect(player.status == .playing)
+        #expect(player.position == 40)
+        #expect(engine.seeks == [40])
+        #expect(engine.isPlaying)
+    }
+
+    @Test func opensAFileAtItsStartIfItWasLeftAtItsEnd() async {
+        await player.open([Player.Candidate(song)], at: 100, paused: true)
+        #expect(player.status == .paused)
+        #expect(player.position == 0)
+        #expect(engine.seeks.isEmpty)
+    }
+
+    /// The place was in the first file.
+    @Test func startsAnotherFileAtItsStart() async {
+        engine.refuses = ["Song.flac"]
+        await player.open([Player.Candidate(song), Player.Candidate(other)], at: 40)
+        #expect(player.fileName == "Other.mp3")
+        #expect(player.position == 0)
+        #expect(engine.seeks.isEmpty)
+    }
+
+    @Test func aFileThatIsOpenedPausedCanStillFail() async {
+        await player.open([Player.Candidate(song)], at: 40, paused: true)
+        engine.send(.failed(reason: "It is damaged."))
+        await until { player.status == .noFilePlaying }
+        #expect(player.problem == .couldNotPlay(fileName: "Song.flac", reason: "It is damaged."))
+    }
+
     @Test func knowsTheTimes() async {
         #expect(player.position == 0)
         #expect(player.duration == 0)

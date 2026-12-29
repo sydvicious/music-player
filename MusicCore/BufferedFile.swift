@@ -48,6 +48,40 @@ final class DiskBytes: ByteSource {
 /// **Everything that changes belongs to `queue`**, which is also where
 /// AVFoundation asks for bytes. The drive is read on `reader`, so that a slow
 /// one holds up nothing else.
+/// Something that wants bytes of a buffered file: the player, or a test.
+protocol ByteRequest: AnyObject, Sendable {
+    /// The bytes that it still wants, of a file of this size.
+    func wanted(of size: Int) -> Range<Int>
+    func give(_ data: Data)
+    /// It has all that it wanted, or cannot have it.
+    func finish(with error: (any Error)?)
+}
+
+/// A request of the player's.
+///
+/// AVFoundation calls the buffer on its own queue, and this is used only there.
+private final class PlayerRequest: ByteRequest, @unchecked Sendable {
+    let request: AVAssetResourceLoadingRequest
+    private let data: AVAssetResourceLoadingDataRequest
+
+    init(_ request: AVAssetResourceLoadingRequest, _ data: AVAssetResourceLoadingDataRequest) {
+        self.request = request
+        self.data = data
+    }
+
+    func wanted(of size: Int) -> Range<Int> {
+        let end = data.requestsAllDataToEndOfResource
+            ? size : min(Int(data.requestedOffset) + data.requestedLength, size)
+        return min(Int(data.currentOffset), end)..<end
+    }
+
+    func give(_ bytes: Data) { data.respond(with: bytes) }
+
+    func finish(with error: (any Error)?) {
+        if let error { request.finishLoading(with: error) } else { request.finishLoading() }
+    }
+}
+
 final class BufferedFile: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     let asset: AVURLAsset
     private let bytes: any ByteSource
@@ -58,18 +92,34 @@ final class BufferedFile: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     private let queue = DispatchQueue(label: "com.sydpolk.MyMusicLibrary.buffer")
     private let reader = DispatchQueue(label: "com.sydpolk.MyMusicLibrary.reader", qos: .userInitiated)
 
+    /// The name of the file, for the log.
+    private let name: String
+    /// When each request last had bytes, or came if it has had none.
+    private var lastGiven: [ObjectIdentifier: ContinuousClock.Instant] = [:]
+
     private var plan: ReadPlan
-    private var requests: [AVAssetResourceLoadingRequest] = []
+    private var requests: [any ByteRequest] = []
     private var problem: (any Error)?
+    /// When requests may next be given a piece.
+    private var nextPieces = ContinuousClock.now
+    /// True while a later look at the requests is on its way.
+    private var isComingBack = false
     private let progress = Mutex(Progress.reading)
     private let whenFailed: @Sendable () -> Void
 
     enum Progress { case reading, finished, failed }
 
+    /// How many bytes a request is given at a time.
+    static let pieceSize = 256 * 1024
+    /// How long each request waits for its next piece. This is 25 MB a second,
+    /// many times what any music needs.
+    static let pause = Duration.milliseconds(10)
+
     /// - Parameter whenFailed: Called on any thread if the rest cannot be read.
     init(_ bytes: any ByteSource, for url: URL, whenFailed: @escaping @Sendable () -> Void = {}) throws {
         self.bytes = bytes
         self.whenFailed = whenFailed
+        name = url.lastPathComponent
         type = (UTType(filenameExtension: url.pathExtension) ?? .audio).identifier
         plan = ReadPlan(size: bytes.size, blockSize: 256 * 1024)
         store = try Self.makeStore()
@@ -100,7 +150,12 @@ final class BufferedFile: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
         reader.async { [weak self] in
             guard let self, let block = queue.sync(execute: { self.nextBlock() }) else { return }
             do {
+                let start = ContinuousClock.now
                 let data = try bytes.read(block)
+                let took = ContinuousClock.now - start
+                if took > .milliseconds(500) {
+                    log.notice("Buffer of \(self.name, privacy: .public): SLOW READ, \(block.count) bytes at \(block.lowerBound) took \(took, privacy: .public)")
+                }
                 try write(data, at: block.lowerBound, to: store)
                 queue.sync {
                     self.plan.finish(block)
@@ -117,7 +172,7 @@ final class BufferedFile: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
 
     private func nextBlock() -> Range<Int>? {
         guard problem == nil else { return nil }
-        return plan.next(wanted: requests.compactMap(\.dataRequest).map(wanted))
+        return plan.next(wanted: requests.map { $0.wanted(of: bytes.size) })
     }
 
     private func fail(_ error: any Error) {
@@ -139,47 +194,103 @@ final class BufferedFile: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
             information.contentLength = Int64(bytes.size)
             information.isByteRangeAccessSupported = true
         }
-        requests.append(request)
-        answer()
+        guard let data = request.dataRequest else {
+            request.finishLoading()
+            return true
+        }
+        take(PlayerRequest(request, data))
         return true
     }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel request: AVAssetResourceLoadingRequest) {
+        guard let ours = requests.first(where: { ($0 as? PlayerRequest)?.request === request }) else { return }
+        drop(ours)
+    }
+
+    /// Asks for bytes, as the player does. For tests.
+    func ask(_ request: any ByteRequest) { queue.async { self.take(request) } }
+
+    /// Takes a request back, as the player does. For tests.
+    func cancel(_ request: any ByteRequest) { queue.async { self.drop(request) } }
+
+    private func take(_ request: any ByteRequest) {
+        lastGiven[ObjectIdentifier(request)] = .now
+        requests.append(request)
+        answer()
+    }
+
+    private func drop(_ request: any ByteRequest) {
+        guard requests.contains(where: { $0 === request }) else { return }
+        lastGiven[ObjectIdentifier(request)] = nil
         requests.removeAll { $0 === request }
     }
 
-    /// What a request has not been given yet.
-    private func wanted(_ request: AVAssetResourceLoadingDataRequest) -> Range<Int> {
-        let end = request.requestsAllDataToEndOfResource
-            ? bytes.size : min(Int(request.requestedOffset) + request.requestedLength, bytes.size)
-        return min(Int(request.currentOffset), end)..<end
+    /// Says in the log that a request that is about to have bytes went a while
+    /// without any, which the music may not have survived.
+    private func logIfLate(_ request: any ByteRequest) {
+        let id = ObjectIdentifier(request)
+        if let last = lastGiven[id], ContinuousClock.now - last > .seconds(2) {
+            log.notice("Buffer of \(self.name, privacy: .public): LATE, a request had no bytes for \(ContinuousClock.now - last, privacy: .public), waiting for those at \(request.wanted(of: self.bytes.size).lowerBound)")
+        }
+        lastGiven[id] = .now
     }
 
-    /// Gives each request whatever there is for it.
+    /// Gives each request a piece of what there is for it, and comes back a moment
+    /// later for the rest.
+    ///
+    /// The player asks for a file to its end, and takes the request back once it
+    /// has enough for now, as it would stop reading from a server. Given the whole
+    /// of a file that has been read already, it has no chance to, and hundreds of
+    /// megabytes at once keep it from asking for anything else for seconds, in
+    /// which the music stops.
     private func answer() {
+        guard ContinuousClock.now >= nextPieces else {
+            comeBack()
+            return
+        }
+        var isMore = false
+        defer { if isMore { comeBack() } }
         requests.removeAll { request in
-            guard let data = request.dataRequest else {
-                request.finishLoading()
-                return true
+            func wanted() -> Range<Int> { request.wanted(of: bytes.size) }
+            /// What can be given now: bytes that have been read, from where it has got to.
+            func nextPiece() -> Range<Int>? {
+                plan.finished(
+                    from: wanted().lowerBound, upTo: min(wanted().lowerBound + Self.pieceSize, wanted().upperBound))
             }
             do {
-                // A little at a time, since there may be a lot.
-                while let part = plan.finished(
-                    from: wanted(data).lowerBound, upTo: min(wanted(data).lowerBound + 1_048_576, wanted(data).upperBound)
-                ) {
-                    data.respond(with: try read(part, of: store))
+                if let piece = nextPiece() {
+                    logIfLate(request)
+                    request.give(try read(piece, of: store))
+                    nextPieces = .now + Self.pause
+                    if nextPiece() != nil { isMore = true }
                 }
             } catch {
-                request.finishLoading(with: error)
+                log.error("Buffer of \(self.name, privacy: .public): could not give a request its bytes: \(error, privacy: .public)")
+                lastGiven[ObjectIdentifier(request)] = nil
+                request.finish(with: error)
                 return true
             }
-            if wanted(data).isEmpty {
-                request.finishLoading()
+            if wanted().isEmpty {
+                lastGiven[ObjectIdentifier(request)] = nil
+                request.finish(with: nil)
                 return true
             }
             guard let problem else { return false }
-            request.finishLoading(with: problem)
+            log.notice("Buffer of \(self.name, privacy: .public): gave up on a request: \(String(describing: problem), privacy: .public)")
+            lastGiven[ObjectIdentifier(request)] = nil
+            request.finish(with: problem)
             return true
+        }
+    }
+
+    /// Looks at the requests again once they may have their next pieces.
+    private func comeBack() {
+        guard !isComingBack else { return }
+        isComingBack = true
+        let wait = max(nextPieces - .now, .zero)
+        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(wait / .nanoseconds(1)))) { [weak self] in
+            self?.isComingBack = false
+            self?.answer()
         }
     }
 

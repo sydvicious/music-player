@@ -248,10 +248,12 @@ struct PlaybackListTests {
         #expect(!list.canGoToNext)
     }
 
-    /// Going back past one that turns out not to open goes to the one before that.
+    /// Going back past one that turns out not to open goes to the one that played
+    /// before that.
     @Test func goesFurtherBackPastATrackThatCannotBeOpened() async throws {
         await add("A", "B", "C")
-        await list.play(try id("C"))
+        await list.goToNext()
+        await list.goToNext()
         engine.refuses = ["B.mp3"]
         await list.goToPrevious()
         #expect(current == "A.mp3")

@@ -1,0 +1,260 @@
+//
+// Copyright ©2026 Syd Polk. All Rights Reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+//
+
+import Testing
+
+@testable import MusicCore
+
+/// The list has tracks 1 to 30, in that order, unless a test says otherwise.
+struct PlayQueueTests {
+    private var queue = PlayQueue()
+    private let list: [Library.Track.ID] = Array(1...30)
+
+    private var queued: [Library.Track.ID] { queue.queued.map(\.track) }
+    private var played: [Library.Track.ID] { queue.played.map(\.track) }
+    private var automatic: [Library.Track.ID] { queue.automatic(in: list) }
+
+    /// Plays whatever is next, as when a track ends.
+    private mutating func goOn() {
+        if let next = queue.upcoming(in: list).first { queue.take(next) }
+    }
+
+    /// Goes back to the track that played before this one.
+    private mutating func goBack() {
+        if let last = queue.played.last { queue.take(.played(last)) }
+    }
+
+    @Test func startsEmpty() {
+        #expect(queue.current == nil)
+        #expect(queue.queued.isEmpty)
+        #expect(queue.played.isEmpty)
+        #expect(automatic == Array(1...20))
+    }
+
+    // MARK: The automatic section
+
+    @Test mutating func showsTheTwentyTracksAfterTheOneThatWasChosen() {
+        queue.take(.chosen(3))
+        #expect(queue.current?.track == 3)
+        #expect(automatic == Array(4...23))
+    }
+
+    @Test mutating func showsFewerNearTheEndOfTheList() {
+        queue.take(.chosen(28))
+        #expect(automatic == [29, 30])
+        queue.take(.chosen(30))
+        #expect(automatic.isEmpty)
+    }
+
+    @Test mutating func goesOnDownTheList() {
+        queue.take(.chosen(3))
+        goOn()
+        #expect(queue.current?.track == 4)
+        #expect(automatic == Array(5...24))
+        #expect(played == [3])
+    }
+
+    @Test mutating func hasNothingToGoOnToAfterTheLastTrack() {
+        queue.take(.chosen(30))
+        #expect(queue.upcoming(in: list).isEmpty)
+        goOn()
+        #expect(queue.current?.track == 30)
+    }
+
+    @Test func leavesOutTracksThatCannotBePlayed() {
+        var queue = PlayQueue()
+        queue.take(.chosen(1))
+        #expect(queue.automatic(in: list, unplayable: [2, 4]).prefix(3) == [3, 5, 6])
+        #expect(queue.upcoming(in: list, unplayable: [2, 4]).first == .automatic(3))
+    }
+
+    @Test mutating func knowsTheFirstThingToGoOnTo() {
+        #expect(queue.next(in: list) == .automatic(1))
+        queue.take(.chosen(29))
+        #expect(queue.next(in: list, unplayable: [30]) == nil)
+        queue.addToQueue([5, 6])
+        #expect(queue.next(in: list, unplayable: [5]) == .queued(queue.queued[1]))
+    }
+
+    /// The track that the automatic section follows may be one of them.
+    @Test func goesOnFromATrackThatCannotBePlayedAnyMore() {
+        var queue = PlayQueue()
+        queue.take(.chosen(3))
+        #expect(queue.automatic(in: list, unplayable: [3, 4]).first == 5)
+    }
+
+    /// The sort order of the library is the order of the automatic section.
+    @Test mutating func followsTheListInItsNewOrder() {
+        queue.take(.chosen(3))
+        queue.listChangedOrder(to: list.reversed())
+        #expect(queue.automatic(in: list.reversed()) == [2, 1])
+    }
+
+    /// A track that was queued by hand may be what is playing when the order changes.
+    @Test mutating func goesOnFromWhatIsPlayingWhenTheOrderChanges() {
+        queue.take(.chosen(3))
+        queue.playNext([10])
+        goOn()
+        #expect(queue.current?.track == 10)
+        #expect(automatic.first == 4)
+        queue.listChangedOrder(to: list)
+        #expect(automatic.first == 11)
+    }
+
+    @Test mutating func startsAtTheTopIfNothingIsPlayingWhenTheOrderChanges() {
+        queue.listChangedOrder(to: list.reversed())
+        #expect(queue.automatic(in: list.reversed()).first == 30)
+    }
+
+    // MARK: Queuing by hand
+
+    @Test mutating func putsTracksToPlayNextAtTheTop() {
+        queue.playNext([1, 2])
+        queue.playNext([3])
+        #expect(queued == [3, 1, 2])
+    }
+
+    @Test mutating func addsTracksAtTheBottom() {
+        queue.playNext([1])
+        queue.addToQueue([2, 3])
+        queue.addToQueue([1])
+        #expect(queued == [1, 2, 3, 1])
+        #expect(Set(queue.queued.map(\.id)).count == 4, "each has an ID of its own")
+    }
+
+    @Test mutating func playsQueuedTracksBeforeTheAutomaticOnes() {
+        queue.take(.chosen(3))
+        queue.playNext([10, 11])
+        #expect(queue.upcoming(in: list).prefix(3).map(\.track) == [10, 11, 4])
+        goOn()
+        #expect(queue.current?.track == 10)
+        #expect(queued == [11])
+        goOn()
+        #expect(queue.current?.track == 11)
+        #expect(queued.isEmpty)
+        #expect(automatic.first == 4, "the automatic section kept its place")
+        goOn()
+        #expect(queue.current?.track == 4)
+        #expect(played == [3, 10, 11])
+    }
+
+    /// A queued track that cannot be played is passed over, and stays in the queue.
+    @Test mutating func passesOverQueuedTracksThatCannotBePlayed() {
+        queue.take(.chosen(3))
+        queue.playNext([10, 11])
+        let next = queue.upcoming(in: list, unplayable: [10])[0]
+        #expect(next.track == 11)
+        queue.take(next)
+        #expect(queued == [10])
+    }
+
+    @Test mutating func playsAQueuedTrackNowAndKeepsTheOthers() {
+        queue.take(.chosen(3))
+        queue.playNext([10, 11, 12])
+        queue.take(.queued(queue.queued[1]))
+        #expect(queue.current?.track == 11)
+        #expect(queued == [10, 12])
+        #expect(automatic.first == 4)
+        #expect(played == [3])
+    }
+
+    @Test mutating func playsAChosenTrackNowAndKeepsTheQueuedOnes() {
+        queue.take(.chosen(3))
+        queue.playNext([10])
+        queue.take(.chosen(20))
+        #expect(queue.current?.track == 20)
+        #expect(queued == [10])
+        #expect(automatic.first == 21)
+        #expect(played == [3])
+    }
+
+    // MARK: Moving and removing queued tracks
+
+    @Test mutating func movesQueuedTracks() {
+        queue.addToQueue([1, 2, 3, 4])
+        let ids = queue.queued.map(\.id)
+        queue.move([ids[0], ids[1]], to: 3)
+        #expect(queued == [3, 1, 2, 4])
+        queue.move([ids[3]], to: 0)
+        #expect(queued == [4, 3, 1, 2])
+        queue.move([ids[3]], to: 4)
+        #expect(queued == [3, 1, 2, 4])
+    }
+
+    @Test mutating func keepsTheOrderOfTracksThatMoveTogether() {
+        queue.addToQueue([1, 2, 3, 4])
+        let ids = queue.queued.map(\.id)
+        queue.move([ids[3], ids[1]], to: 0)
+        #expect(queued == [2, 4, 1, 3])
+    }
+
+    @Test mutating func removesQueuedTracks() {
+        queue.addToQueue([1, 2, 3])
+        queue.remove([queue.queued[0].id, queue.queued[2].id])
+        #expect(queued == [2])
+    }
+
+    // MARK: Going back
+
+    @Test mutating func goesBackThroughWhatWasPlayed() {
+        queue.take(.chosen(3))
+        goOn()
+        goOn()
+        #expect(played == [3, 4])
+        goBack()
+        #expect(queue.current?.track == 4)
+        #expect(played == [3])
+        #expect(queued == [5], "what was playing is next again")
+        #expect(automatic.first == 6, "the automatic section kept its place")
+        goBack()
+        #expect(queue.current?.track == 3)
+        #expect(queued == [4, 5])
+        #expect(played.isEmpty)
+        goOn()
+        goOn()
+        goOn()
+        #expect(queue.current?.track == 6)
+        #expect(played == [3, 4, 5])
+    }
+
+    /// Going back past a track that could not be opened leaves it out.
+    @Test mutating func goesFurtherBackPastATrack() {
+        queue.take(.chosen(3))
+        goOn()
+        goOn()
+        queue.take(.played(queue.played[0]))
+        #expect(queue.current?.track == 3)
+        #expect(queued == [5])
+        #expect(played.isEmpty)
+    }
+
+    @Test mutating func playsTheSameTrackAgain() {
+        queue.take(.chosen(3))
+        queue.take(.current(queue.current!))
+        #expect(queue.current?.track == 3)
+        #expect(played.isEmpty)
+    }
+
+    // MARK: Tracks that leave the library
+
+    @Test mutating func forgetsTracksThatAreRemoved() {
+        queue.take(.chosen(3))
+        goOn()
+        queue.addToQueue([10, 11])
+        queue.keep(of: list) { $0 != 3 && $0 != 10 }
+        #expect(played.isEmpty)
+        #expect(queued == [11])
+        #expect(queue.current?.track == 4)
+    }
+
+    @Test mutating func goesOnFromWhereARemovedTrackWas() {
+        queue.take(.chosen(5))
+        queue.keep(of: list) { $0 != 4 && $0 != 5 }
+        #expect(queue.current == nil)
+        #expect(queue.automatic(in: list.filter { $0 != 4 && $0 != 5 }).first == 6)
+        queue.keep(of: list) { $0 == 6 || $0 == 7 }
+        #expect(queue.automatic(in: [6, 7]) == [6, 7])
+    }
+}

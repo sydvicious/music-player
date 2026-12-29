@@ -115,4 +115,30 @@ let libraryMigrations = [
     -- once more.
     UPDATE track SET tags_read_at = 0 WHERE tags_read_at IS NOT NULL;
     """,
+    """
+    -- The play queue, as `PlayQueue` has it. An entry is a track's place in it,
+    -- and a track can have several.
+    CREATE TABLE queue_entry (
+      id       INTEGER PRIMARY KEY,
+      track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+      -- 'played', 'current' or 'queued'.
+      section  TEXT    NOT NULL,
+      -- Its place in its section, from 0.
+      position INTEGER NOT NULL
+    );
+    CREATE INDEX queue_entry_track ON queue_entry (track_id);
+
+    -- The rest of the queue, in one row.
+    CREATE TABLE queue_state (
+      id             INTEGER PRIMARY KEY CHECK (id = 1),
+      -- The automatic section goes on from the track after this one, or from the
+      -- top of the list if this is null.
+      after_track_id INTEGER REFERENCES track(id) ON DELETE SET NULL,
+      -- The last ID that an entry was given, so that it is not used again.
+      last_entry     INTEGER NOT NULL,
+      -- Where the current track was left, in seconds from its start.
+      position       REAL    NOT NULL
+    );
+    CREATE INDEX queue_state_after ON queue_state (after_track_id);
+    """,
 ]

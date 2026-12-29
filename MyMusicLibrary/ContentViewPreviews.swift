@@ -21,6 +21,21 @@ import SwiftUI
 #Preview("Panel, too long to fit") { PlayerPreview(state: .playing, showsOnlyPanel: true, panelWidth: 480, firstTrack: "01 Symphony.flac") }
 #Preview("Bigger text") { PlayerPreview(state: .playing).environment(\.textSize, TextSize(rawValue: 150)!) }
 #Preview("Biggest text") { PlayerPreview(state: .playing).environment(\.textSize, TextSize(rawValue: 200)!) }
+#Preview("Queue, with tracks queued") { PlayerPreview(state: .playing, queue: .queued) }
+#Preview("Queue, nothing queued") { PlayerPreview(state: .playing, queue: .automatic) }
+#Preview("Queue, a missing track") { PlayerPreview(state: .missing, queue: .queued) }
+#Preview("Queue, empty library") { PlayerPreview(state: .noFile, queue: .automatic) }
+#Preview("Queue, bigger text") {
+    PlayerPreview(state: .playing, queue: .queued).environment(\.textSize, TextSize(rawValue: 150)!)
+}
+#Preview("Queue panel, with tracks queued") { PlayerPreview(state: .playing, queue: .queued, showsOnlyQueue: true) }
+#Preview("Queue panel, nothing queued") { PlayerPreview(state: .playing, queue: .automatic, showsOnlyQueue: true) }
+#Preview("Queue panel, last track") { PlayerPreview(state: .playing, queue: .ended, showsOnlyQueue: true) }
+#Preview("Queue panel, empty library") { PlayerPreview(state: .noFile, queue: .automatic, showsOnlyQueue: true) }
+#Preview("Queue panel, biggest text") {
+    PlayerPreview(state: .playing, queue: .queued, showsOnlyQueue: true)
+        .environment(\.textSize, TextSize(rawValue: 200)!)
+}
 
 /// The player's window, or only its panel, brought to a state in the way that the app gets there.
 struct PlayerPreview: View {
@@ -28,7 +43,21 @@ struct PlayerPreview: View {
         case noFile, playing, paused, couldNotOpen, couldNotPlay, missing, buffering
     }
 
+    /// What the queue has in it.
+    nonisolated enum Queue {
+        /// It is not shown.
+        case hidden
+        /// Only the tracks that follow in the library.
+        case automatic
+        /// Tracks that were queued by hand, too.
+        case queued
+        /// The last track of the library is playing, and none are queued.
+        case ended
+    }
+
     private let state: State
+    private let queue: Queue
+    private let showsOnlyQueue: Bool
     private let showsOnlyPanel: Bool
     private let panelWidth: CGFloat
     private let firstTrack: String
@@ -36,10 +65,12 @@ struct PlayerPreview: View {
     @SwiftUI.State private var columns = TableColumnCustomization<Library.Track>()
 
     init(
-        state: State, showsOnlyPanel: Bool = false, panelWidth: CGFloat = 1000,
-        firstTrack: String = "03 The Nutcracker - Trepak.mp3"
+        state: State, queue: Queue = .hidden, showsOnlyQueue: Bool = false, showsOnlyPanel: Bool = false,
+        panelWidth: CGFloat = 1000, firstTrack: String = "03 The Nutcracker - Trepak.mp3"
     ) {
         self.state = state
+        self.queue = queue
+        self.showsOnlyQueue = showsOnlyQueue
         self.showsOnlyPanel = showsOnlyPanel
         self.panelWidth = panelWidth
         self.firstTrack = firstTrack
@@ -53,8 +84,11 @@ struct PlayerPreview: View {
         Group {
             if showsOnlyPanel {
                 PlaybackPanel(list: list).frame(width: panelWidth)
+            } else if showsOnlyQueue {
+                QueuePanel(list: list).frame(width: 280, height: 420)
             } else {
-                ContentView(list: list, open: {}, nowPlayingRequests: 0, columns: $columns)
+                ContentView(
+                    list: list, showsQueue: queue != .hidden, open: {}, nowPlayingRequests: 0, columns: $columns)
             }
         }
             .task {
@@ -63,13 +97,28 @@ struct PlayerPreview: View {
                     MusicSource(file: URL(filePath: "/Music/\(firstTrack)")),
                     MusicSource(file: URL(filePath: "/Music/02 Salvation is Created.mp3")),
                     MusicSource(file: URL(filePath: "/Music/05 Sea Songs.mp3")),
-                ])
+                ] + (queue == .hidden ? [] : moreTracks.map { MusicSource(file: URL(filePath: "/Music/\($0)")) }))
                 if state == .paused { await list.togglePlayPause() }
+                if queue == .queued {
+                    // The first is the one that is missing, in that preview. In the
+                    // others, it is the one that is playing.
+                    let names = (state == .missing ? [missingFile] : []) + ["08 Take Five.mp3", "05 Sea Songs.mp3"]
+                    for name in names + ["08 Take Five.mp3"] {
+                        await list.addToQueue(Set(list.tracks.filter { $0.name == name }.map(\.id)))
+                    }
+                }
+                if queue == .ended, let last = list.tracks.last { await list.play(last.id) }
             }
     }
 }
 
 private nonisolated let missingFile = "02 Salvation is Created.mp3"
+
+/// So that there is something to follow in the queue.
+private nonisolated let moreTracks = [
+    "06 Lincolnshire Posy.flac", "07 The Planets - Jupiter.m4a", "08 Take Five.mp3", "09 So What.mp3",
+    "10 Appalachian Spring.flac",
+]
 
 private nonisolated let previewTags = [
     "03 The Nutcracker - Trepak.mp3": Tags(
@@ -79,6 +128,19 @@ private nonisolated let previewTags = [
         title: "Symphony No. 5 in D minor, Op. 47: IV. Allegro non troppo (Recorded in Concert)",
         artist: "The Philadelphia Orchestra and Eugene Ormandy", album: "The Complete Recordings, Volume 12",
         composer: "Dmitri Dmitriyevich Shostakovich", genre: "Classical", trackNumber: 1, duration: 83, format: "FLAC"),
+    "06 Lincolnshire Posy.flac": Tags(
+        title: "Lincolnshire Posy: VI. The Lost Lady Found", artist: "Eastman Wind Ensemble",
+        album: "British Band Classics", composer: "Percy Grainger", genre: "Classical", trackNumber: 6,
+        duration: 142, format: "FLAC"),
+    "07 The Planets - Jupiter.m4a": Tags(
+        title: "Jupiter, the Bringer of Jollity", artist: "London Symphony Orchestra", album: "The Planets",
+        composer: "Gustav Holst", genre: "Classical", trackNumber: 7, duration: 471, format: "AAC"),
+    "08 Take Five.mp3": Tags(
+        title: "Take Five", artist: "The Dave Brubeck Quartet", album: "Time Out", composer: "Paul Desmond",
+        genre: "Jazz", year: 1959, trackNumber: 8, duration: 324, format: "MP3"),
+    "09 So What.mp3": Tags(
+        title: "So What", artist: "Miles Davis", album: "Kind of Blue", genre: "Jazz", year: 1959, trackNumber: 9,
+        duration: 562, format: "MP3"),
     "02 Salvation is Created.mp3": Tags(
         title: "Salvation Is Created", artist: "Wind Ensemble", genre: "Classical", trackNumber: 2, duration: 312,
         format: "Apple Lossless"),

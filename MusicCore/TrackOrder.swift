@@ -54,6 +54,18 @@ public struct TrackComparator: SortComparator, Sendable {
     }
 }
 
+/// As text, so that the order can be kept between launches.
+extension TrackComparator: RawRepresentable {
+    public init?(rawValue: String) {
+        let parts = rawValue.split(separator: ",").map(String.init)
+        guard parts.count == 2, let column = TrackColumn(rawValue: parts[0]), ["forward", "reverse"].contains(parts[1])
+        else { return nil }
+        self.init(column, order: parts[1] == "forward" ? .forward : .reverse)
+    }
+
+    public var rawValue: String { "\(column.rawValue),\(order == .forward ? "forward" : "reverse")" }
+}
+
 extension [Library.Track] {
     /// Sorted by a column. Those that are the same in it stay in this order.
     func sorted(by comparator: TrackComparator) -> [Library.Track] {

@@ -11,25 +11,33 @@ import SwiftUI
 struct MyMusicLibraryApp: App {
     @State private var list = PlaybackList(
         player: Player(engine: AVPlayerEngine(), volume: savedVolume),
-        library: Library(file: libraryFile)
+        library: Library(file: libraryFile),
+        sorting: savedSorting
     )
+    @NSApplicationDelegateAdaptor private var quitting: Quitting
     @State private var isChoosing = false
     /// How many times the track that is playing has been asked for.
     @State private var nowPlayingRequests = 0
     @AppStorage("columns") private var columns: TableColumnCustomization<Library.Track>
     @AppStorage("textSize") private var textSize = TextSize.actual
+    @AppStorage("showsQueue") private var showsQueue = true
 
     var body: some Scene {
         // One window, not a WindowGroup: there is one player.
         Window("My Music Library", id: "player") {
-            ContentView(list: list, open: open, nowPlayingRequests: nowPlayingRequests, columns: $columns)
+            ContentView(
+                list: list, showsQueue: showsQueue, open: open, nowPlayingRequests: nowPlayingRequests,
+                columns: $columns
+            )
                 // The panel is in the title bar. Only here, since the window of a
                 // preview has a title bar of its own.
                 .ignoresSafeArea(edges: .top)
                 .environment(\.textSize, textSize)
                 .background { PlusWithoutShift(size: $textSize) }
                 .onChange(of: list.player.volume) { savedVolume = list.player.volume }
+                .onChange(of: list.sorting) { savedSorting = list.sorting }
                 .onAppear(perform: keepKeysForTyping)
+                .onAppear { quitting.save = list.save }
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
@@ -44,6 +52,7 @@ struct MyMusicLibraryApp: App {
                 Button("Now Playing") { nowPlayingRequests += 1 }
                     .keyboardShortcut("l")
                     .disabled(list.currentID == nil)
+                Button(showsQueue ? "Hide Queue" : "Show Queue") { showsQueue.toggle() }
                 Divider()
                 Menu("Columns") {
                     // There is always a title.
@@ -123,6 +132,26 @@ private func keepKeysForTyping() {
 }
 
 private var keyMonitor: Any?
+
+/// Saves the queue, and where the track is, before the app quits.
+private final class Quitting: NSObject, NSApplicationDelegate {
+    var save: (() async -> Void)?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let save else { return .terminateNow }
+        Task {
+            await save()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
+/// How the library was sorted when the app was last used.
+private var savedSorting: TrackComparator? {
+    get { UserDefaults.standard.string(forKey: "sorting").flatMap(TrackComparator.init) }
+    set { UserDefaults.standard.set(newValue?.rawValue, forKey: "sorting") }
+}
 
 private var savedVolume: Double {
     get { UserDefaults.standard.object(forKey: "volume") as? Double ?? 1 }

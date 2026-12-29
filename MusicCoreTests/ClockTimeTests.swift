@@ -23,4 +23,17 @@ struct ClockTimeTests {
     func readsLikeAClock(seconds: TimeInterval, words: String) {
         #expect(clockTime(seconds) == words)
     }
+
+    /// With the time so far, it adds up to the length of the track as the list shows it.
+    @Test(arguments: [
+        (0, 83.278, "-1:23"),
+        (31.4, 83.278, "-0:52"),
+        (83.278, 83.278, "-0:00"),
+        (90, 83.278, "-0:00"),
+        (10, 3700, "-1:01:30"),
+        (0, 0, "0:00"),
+    ])
+    func saysHowMuchTimeIsLeft(position: TimeInterval, duration: TimeInterval, words: String) {
+        #expect(clockTimeLeft(at: position, of: duration) == words)
+    }
 }
