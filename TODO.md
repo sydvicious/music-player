@@ -73,7 +73,7 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
   - This probably should be an app preference.
 - Flag possible duplicate tracks and skip them when shuffling
   - Some kind of interface for noticing/management
-- Use foundation models to transcribe lyrics, since we don't have access to Apple's set
+- Use the device's Foundation models to transcribe lyrics, since we don't have access to Apple's set
 - An interface for managing sources
 - Handle unmounted volumes better
   - Tracks stay marked "Unavailable" for up to 10 minutes after their drive is connected again, and playback and the queue skip them until then.
@@ -82,3 +82,4 @@ This document tracks work planned for after version 1.0, and work for 1.0 that i
 - A general progress indicator, probably.
 - When "Play Next" or "Add to Queue" is invoked with nothing currently playing, it should start playing.
 - Replace the system alert that asks whether to connect a drive with the app's own sheet, which looks much the same, with a ring in the Skip button that empties over the 30 seconds.
+- A command to stop playback after the current track finishes, which leaves the queue alone.

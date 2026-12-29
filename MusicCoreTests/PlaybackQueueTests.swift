@@ -42,6 +42,11 @@ struct PlaybackQueueTests {
 
     private func ids(_ names: String...) throws -> Set<Library.Track.ID> { Set(try names.map(id)) }
 
+    /// Goes down the list until its last track is playing, so that the queue is empty.
+    private func playTheLastTrack() async {
+        while list.canGoToNext { await list.goToNext() }
+    }
+
     /// Another launch of the app, with the same library.
     private func launchAgain(refusing refused: Set<String> = []) async -> (PlaybackList, FakeEngine) {
         await list.save()
@@ -58,8 +63,10 @@ struct PlaybackQueueTests {
         #expect(current == "A")
         #expect(queued.isEmpty)
         #expect(automatic == ["B", "C", "D", "E", "F"])
-        await list.play(try id("D"))
-        #expect(automatic == ["E", "F"])
+        await list.goToNext()
+        await list.goToNext()
+        #expect(current == "C")
+        #expect(automatic == ["D", "E", "F"])
     }
 
     @Test func playsQueuedTracksBeforeTheRestOfTheList() async throws {
@@ -137,7 +144,7 @@ struct PlaybackQueueTests {
     }
 
     @Test func hasANextTrackWhileAnyIsQueued() async throws {
-        await list.play(try id("F"))
+        await playTheLastTrack()
         #expect(!list.canGoToNext)
         await list.addToQueue(try ids("B"))
         #expect(list.canGoToNext)
@@ -181,7 +188,7 @@ struct PlaybackQueueTests {
     /// the track is not to follow any more. Then that track is playing.
     @Test(arguments: [false, true])
     func playsAQueuedTrackThatThePlayerGoesOnToJustAfterItIsRemoved(isLast: Bool) async throws {
-        if isLast { await list.play(try id("F")) }
+        if isLast { await playTheLastTrack() }
         await list.playNext(try ids("E"))
         await until { engine.next?.lastPathComponent == "E.mp3" }
         list.removeQueued([list.queued[0].id])
@@ -195,20 +202,270 @@ struct PlaybackQueueTests {
         #expect(automatic.first == (isLast ? nil : "B"), "the automatic section keeps its place")
     }
 
-    @Test func playsAChosenTrackNowAndKeepsTheQueuedOnes() async throws {
+    /// A double-click interrupts, and then the queue goes on from its top.
+    @Test func playsAChosenTrackNowAndLeavesTheQueueAsItWas() async throws {
         await list.playNext(try ids("E"))
         await list.play(try id("C"))
         #expect(current == "C")
         #expect(queued == ["E"])
+        #expect(automatic == ["B", "C", "D", "E", "F"])
+        await list.goToNext()
+        #expect(current == "E")
+        await list.goToNext()
+        #expect(current == "B")
+        #expect(automatic == ["C", "D", "E", "F"])
+    }
+
+    @Test func goesStraightOnToTheQueueAfterAChosenTrack() async throws {
+        await list.play(try id("D"))
+        await until { engine.next?.lastPathComponent == "B.mp3" }
+        engine.reachEnd()
+        await until { current == "B" }
+        #expect(automatic == ["C", "D", "E", "F"])
+    }
+
+    /// It is one of the automatic section's own, and comes round again.
+    @Test func aChosenTrackOfTheAutomaticSectionKeepsItsPlace() async throws {
+        await list.play(try id("D"))
+        #expect(current == "D")
+        #expect(automatic == ["B", "C", "D", "E", "F"])
+    }
+
+    @Test func fillsAnEmptyQueueFromTheTrackThatIsChosen() async throws {
+        await playTheLastTrack()
+        #expect(current == "F")
+        #expect(automatic.isEmpty)
+        await list.play(try id("C"))
+        #expect(current == "C")
         #expect(automatic == ["D", "E", "F"])
+    }
+
+    /// With nothing queued to go on with, it is the first after it that can be played.
+    @Test func goesOnDownTheListFromAChosenTrackThatCannotBePlayedWhenTheQueueIsEmpty() async throws {
+        await playTheLastTrack()
+        engine.refuses = ["C.mp3"]
+        await list.play(try id("C"))
+        #expect(current == "D")
+        #expect(automatic == ["E", "F"])
+        #expect(list.problem == .couldNotOpen(fileName: "C.mp3", reason: "It is not music."))
+    }
+
+    /// The queue has what is to follow, and what was playing carries on.
+    @Test func playsNothingElseInPlaceOfAChosenTrackThatCannotBePlayed() async throws {
+        engine.refuses = ["C.mp3"]
+        await list.play(try id("C"))
+        #expect(current == "A")
+        #expect(player.status == .playing)
+        #expect(automatic.first == "B")
+        #expect(list.problem == .couldNotOpen(fileName: "C.mp3", reason: "It is not music."))
     }
 
     @Test func playsAQueuedTrackNowAndKeepsTheOthers() async throws {
         await list.addToQueue(try ids("D", "E", "F"))
-        await list.play(queued: list.queued[1].id)
+        await list.playNow(queued: [list.queued[1].id], automatic: [])
         #expect(current == "E")
         #expect(queued == ["D", "F"])
         #expect(automatic.first == "B")
+    }
+
+    // MARK: Play Now
+
+    /// The first plays as if it were chosen, and the rest are next.
+    @Test func playsTheFirstOfSeveralNowAndQueuesTheRest() async throws {
+        await list.playNext(try ids("F"))
+        await list.playNow(try ids("D", "B", "E"))
+        #expect(current == "B")
+        #expect(queued == ["D", "E", "F"])
+        #expect(automatic == ["B", "C", "D", "E", "F"], "the queue had something in it")
+    }
+
+    @Test func playingOneTrackNowIsLikeChoosingIt() async throws {
+        await list.playNow(try ids("C"))
+        #expect(current == "C")
+        #expect(queued.isEmpty)
+        #expect(automatic == ["B", "C", "D", "E", "F"])
+    }
+
+    /// The automatic section starts with the first track after the one that plays
+    /// which is not one of them, and none of them is in it.
+    @Test func fillsAnEmptyQueueWithoutTheTracksThatArePlayedNow() async throws {
+        await playTheLastTrack()
+        await list.playNow(try ids("B", "D"))
+        #expect(current == "B")
+        #expect(queued == ["D"])
+        #expect(automatic == ["C", "E", "F"])
+        await list.goToNext()
+        #expect(current == "D")
+        await list.goToNext()
+        #expect(current == "C")
+        await list.goToNext()
+        #expect(current == "E")
+    }
+
+    /// The queue has just been filled, so it goes on.
+    @Test func goesOnWithTheQueueIfTheFirstCannotBePlayedAndTheQueueWasEmpty() async throws {
+        await playTheLastTrack()
+        engine.refuses = ["B.mp3"]
+        await list.playNow(try ids("B", "D"))
+        #expect(current == "D")
+        #expect(queued.isEmpty)
+        #expect(automatic == ["C", "E", "F"])
+        #expect(list.problem == .couldNotOpen(fileName: "B.mp3", reason: "It is not music."))
+    }
+
+    @Test func playsTheFirstRowOfTheQueueNowAndPutsTheRestOnTop() async throws {
+        await list.addToQueue(try ids("D", "E", "F"))
+        let rows = Set(list.queued[1...].map(\.id))
+        await list.playNow(queued: rows, automatic: try ids("C"))
+        #expect(current == "E")
+        #expect(queued == ["F", "C", "D"], "rows that were queued already move, and the others are added")
+        #expect(automatic == ["B", "C", "D", "E", "F"])
+    }
+
+    @Test func playsARowOfTheAutomaticSectionNowAndQueuesTheRest() async throws {
+        await list.addToQueue(try ids("F"))
+        await list.playNow(queued: [], automatic: try ids("E", "C"))
+        #expect(current == "C")
+        #expect(queued == ["E", "F"])
+        #expect(automatic == ["B", "C", "D", "E", "F"])
+    }
+
+    // MARK: Clearing
+
+    /// That is how to stop after the track that is playing.
+    @Test func clearingTheQueueStopsPlaybackAfterTheCurrentTrack() async throws {
+        await list.playNext(try ids("E"))
+        await until { engine.next?.lastPathComponent == "E.mp3" }
+        #expect(list.canClearQueue)
+        list.clearQueue()
+        #expect(queued.isEmpty)
+        #expect(automatic.isEmpty)
+        #expect(current == "A")
+        #expect(player.status == .playing)
+        #expect(!list.canGoToNext)
+        #expect(!list.canClearQueue)
+        await until { engine.next == nil }
+        engine.reachEnd()
+        await until { list.currentID == nil }
+        #expect(player.status == .noFile)
+        #expect(automatic.isEmpty, "it does not fill in")
+    }
+
+    // MARK: The end of the queue
+
+    /// As when the app is opened for the first time.
+    @Test func nothingIsPlayingOnceTheLastTrackHasEnded() async throws {
+        await playTheLastTrack()
+        engine.reachEnd()
+        await until { list.currentID == nil }
+        #expect(player.status == .noFile)
+        #expect(list.nowPlaying.title == "(no track playing)")
+        #expect(engine.openFile == nil)
+        #expect(!engine.isPlaying)
+        #expect(!list.canGoToNext)
+        #expect(!list.canGoToPrevious)
+        #expect(list.problem == nil)
+
+        await list.togglePlayPause()
+        #expect(current == "A", "from the top of the list")
+        #expect(player.status == .playing)
+        #expect(automatic == ["B", "C", "D", "E", "F"])
+    }
+
+    @Test func playStartsWithTheFirstSelectedTrackWhenNothingIsPlayingOrQueued() async throws {
+        await playTheLastTrack()
+        engine.reachEnd()
+        await until { list.currentID == nil }
+        list.selection = try ids("E", "C")
+        await list.togglePlayPause()
+        #expect(current == "C")
+        #expect(player.status == .playing)
+        #expect(queued == ["E"], "it is Play Now on the selection")
+        #expect(automatic == ["D", "F"])
+    }
+
+    /// A library in which nothing has played: nothing is open, and the queue has
+    /// the top of the list in it.
+    private func newLibrary() async throws -> (PlaybackList, [Library.Track.ID]) {
+        let library = Library(file: folder["Other/Library.sqlite"])
+        let files = ["A", "B", "C", "D", "E", "F"].map { folder["\($0).mp3"] }
+        let tracks = try await library.add(await findMusic(in: files, includingSubfolders: false)).map(\.id)
+        let list = PlaybackList(player: Player(engine: FakeEngine()), library: library)
+        await list.load()
+        return (list, tracks)
+    }
+
+    @Test func playStartsTheQueueAtItsTopWhenNothingIsSelected() async throws {
+        let (list, tracks) = try await newLibrary()
+        #expect(list.currentID == nil)
+        #expect(list.automatic.map(\.id) == tracks)
+        await list.togglePlayPause()
+        #expect(list.currentID == tracks[0])
+        #expect(list.automatic.map(\.id) == Array(tracks[1...]))
+    }
+
+    /// As a double-click would, so the queue is as it was.
+    @Test func playPlaysTheSelectionNowEvenIfTheQueueHasTracks() async throws {
+        let (list, tracks) = try await newLibrary()
+        list.selection = [tracks[3], tracks[4]]
+        await list.togglePlayPause()
+        #expect(list.currentID == tracks[3])
+        #expect(list.queued.map(\.track.id) == [tracks[4]])
+        #expect(list.automatic.map(\.id) == tracks)
+    }
+
+    // MARK: The queue's own Play button
+
+    /// It stops what is playing, and starts at the top of the queue.
+    @Test func playsTheQueueFromItsTop() async throws {
+        await list.playNext(try ids("E"))
+        #expect(list.canPlayQueue)
+        await list.playQueue()
+        #expect(current == "E")
+        #expect(queued.isEmpty)
+        await list.playQueue()
+        #expect(current == "B")
+        list.clearQueue()
+        #expect(!list.canPlayQueue)
+        await list.playQueue()
+        #expect(current == "B", "there is nothing to start")
+    }
+
+    @Test func queuingATrackStartsItOnceTheLastTrackHasEnded() async throws {
+        await playTheLastTrack()
+        engine.reachEnd()
+        await until { list.currentID == nil }
+        await list.addToQueue(try ids("C"))
+        #expect(current == "C")
+        #expect(player.status == .playing)
+        #expect(queued.isEmpty)
+    }
+
+    @Test func opensNothingAtTheNextLaunchIfTheLastTrackHadEnded() async throws {
+        await playTheLastTrack()
+        engine.reachEnd()
+        await until { list.currentID == nil }
+        let (again, engine) = await launchAgain()
+        #expect(again.currentID == nil)
+        #expect(again.player.status == .noFile)
+        #expect(engine.opens == 0)
+    }
+
+    @Test func queuingTracksAfterClearingLeavesTheAutomaticSectionEmpty() async throws {
+        list.clearQueue()
+        await list.playNext(try ids("E"))
+        #expect(queued == ["E"])
+        #expect(automatic.isEmpty)
+        await list.goToNext()
+        #expect(current == "E")
+        #expect(!list.canGoToNext)
+    }
+
+    @Test func aChosenTrackFillsAQueueThatWasCleared() async throws {
+        list.clearQueue()
+        await list.play(try id("C"))
+        #expect(current == "C")
+        #expect(automatic == ["D", "E", "F"])
     }
 
     @Test func movesAndRemovesQueuedTracks() async throws {
@@ -248,7 +505,7 @@ struct PlaybackQueueTests {
         engine.refuses = []
         await list.addToQueue(try ids("D", "F"))
         let following = automatic
-        await list.play(queued: list.queued[0].id)
+        await list.playNow(queued: [list.queued[0].id], automatic: [])
         #expect(current == "D")
         #expect(queued == ["F"], "it has left the queue")
         #expect(list.tracks.first { $0.name == "D.mp3" }?.problem == nil)
@@ -271,7 +528,7 @@ struct PlaybackQueueTests {
         await list.goToPrevious()
         #expect(current == "D")
         #expect(queued == ["B"], "what was playing is next again")
-        #expect(automatic == ["C", "D", "E", "F"], "the automatic section kept its place")
+        #expect(automatic == ["B", "C", "D", "E", "F"], "the automatic section kept its place")
         await list.goToPrevious()
         #expect(current == "A")
         #expect(queued == ["D", "B"])
@@ -279,8 +536,12 @@ struct PlaybackQueueTests {
         #expect(current == "A", "it is the first track that was played")
         await list.goToNext()
         await list.goToNext()
+        #expect(current == "B")
+        #expect(queued.isEmpty)
+        // Neither of them moved the automatic section, so it goes on from its top.
         await list.goToNext()
-        #expect(current == "C")
+        #expect(current == "B")
+        #expect(automatic == ["C", "D", "E", "F"])
     }
 
     // MARK: The order of the list
@@ -329,7 +590,7 @@ struct PlaybackQueueTests {
         #expect(again.player.position == 42)
         #expect(!engine.isPlaying, "nothing plays until the user says so")
         #expect(again.queued.map(\.track.name) == ["E.mp3", "F.mp3"])
-        #expect(again.automatic.map(\.name) == ["D.mp3", "E.mp3", "F.mp3"])
+        #expect(again.automatic.map(\.name) == ["B.mp3", "C.mp3", "D.mp3", "E.mp3", "F.mp3"])
         #expect(again.problem == nil)
 
         await again.togglePlayPause()

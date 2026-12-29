@@ -51,10 +51,9 @@ struct DriveTests {
         await until { engine.prepared == ["2.mp3"] }
         disk.disconnected = ["Remote"]
         engine.reachEnd()
-        await until { list.tracks.allSatisfy { $0.problem == .unavailable } }
+        await until { list.tracks.allSatisfy { $0.problem == .unavailable } && list.currentID == nil }
         #expect(list.problem == nil, "their turn came, and the drive is unplugged")
-        #expect(player.status == .paused)
-        #expect(current == "1.mp3")
+        #expect(player.status == .noFile, "nothing is playing once the last track has ended")
         #expect(list.tracks.count == 3)
     }
 

@@ -237,9 +237,12 @@ struct PlaybackListTests {
     @Test func skipsTracksThatCannotBePlayed() async throws {
         engine.refuses = ["B.mp3"]
         await add("A", "B", "C")
+        // Trying it is what marks it.
         await list.play(try id("B"))
-        #expect(current == "C.mp3")
+        #expect(current == "A.mp3")
         list.dismissProblem()
+        await list.goToNext()
+        #expect(current == "C.mp3")
         await list.goToPrevious()
         #expect(current == "A.mp3")
         await list.goToNext()
@@ -332,8 +335,8 @@ struct PlaybackListTests {
         await list.remove([try id("B")])
         await until { engine.next == nil }
         engine.reachEnd()
-        await until { player.status == .paused }
-        #expect(current == "A.mp3")
+        await until { list.currentID == nil }
+        #expect(player.status == .noFile, "nothing is playing once the last track has ended")
     }
 
     /// The list can change at the moment that the engine goes on.
@@ -380,19 +383,10 @@ struct PlaybackListTests {
         #expect(try await library.tracks().map(\.problem) == [nil, .unplayable, nil])
     }
 
-    @Test func goesOnPastAChosenTrackThatCannotBeOpened() async throws {
+    /// The queue has what is to follow, so nothing plays in its place.
+    @Test func keepsPlayingWhenAChosenTrackCannotBeOpened() async throws {
         engine.refuses = ["B.mp3"]
         await add("A", "B", "C")
-        await list.play(try id("B"))
-        #expect(list.problem == problemWithB)
-        #expect(current == "C.mp3")
-        #expect(player.status == .playing)
-        #expect(unplayable == ["B.mp3"])
-    }
-
-    @Test func keepsPlayingWhenNoneAreLeftAfterAChosenTrack() async throws {
-        engine.refuses = ["B.mp3"]
-        await add("A", "B")
         await list.play(try id("B"))
         #expect(list.problem == problemWithB)
         #expect(current == "A.mp3")
@@ -404,10 +398,9 @@ struct PlaybackListTests {
         engine.refuses = ["B.mp3", "C.mp3"]
         await add("A", "B", "C")
         engine.reachEnd()
-        await until { unplayable == ["B.mp3", "C.mp3"] }
+        await until { unplayable == ["B.mp3", "C.mp3"] && list.currentID == nil }
         #expect(list.problem == problemWithB)
-        #expect(current == "A.mp3")
-        #expect(player.status == .paused)
+        #expect(player.status == .noFile, "nothing is playing once the last track has ended")
     }
 
     @Test func marksATrackWhoseFileIsMissing() async throws {
@@ -416,7 +409,7 @@ struct PlaybackListTests {
         try delete("B")
         await list.play(try id("B"))
         #expect(list.problem != nil)
-        #expect(current == "C.mp3")
+        #expect(current == "A.mp3", "what was playing carries on")
         #expect(list.tracks.map(\.problem) == [nil, .missing, nil])
         #expect(try await library.tracks().map(\.problem) == [nil, .missing, nil])
     }

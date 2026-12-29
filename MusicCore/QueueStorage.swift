@@ -29,10 +29,18 @@ extension Library {
                         """, [.int(entry.id), .text(section.rawValue), .int(Int64(place)), .int(entry.track)])
                 }
             }
+            try database.run("DELETE FROM queue_left_out")
+            for track in queue.leftOut {
+                try database.run(
+                    "INSERT INTO queue_left_out (track_id) SELECT id FROM track WHERE id = ?", [.int(track)])
+            }
             try database.run("""
-                INSERT OR REPLACE INTO queue_state (id, after_track_id, last_entry, position)
-                  VALUES (1, (SELECT id FROM track WHERE id = ?), ?, ?)
-                """, [queue.after.map { .int($0) } ?? .null, .int(queue.lastEntry), .double(position)])
+                INSERT OR REPLACE INTO queue_state (id, after_track_id, last_entry, position, is_cleared)
+                  VALUES (1, (SELECT id FROM track WHERE id = ?), ?, ?, ?)
+                """, [
+                    queue.after.map { .int($0) } ?? .null, .int(queue.lastEntry), .double(position),
+                    .int(queue.isCleared ? 1 : 0),
+                ])
         }
     }
 
@@ -42,11 +50,15 @@ extension Library {
         let database = try database()
         var queue = PlayQueue()
         var position: TimeInterval = 0
-        let state = try database.rows("SELECT after_track_id, last_entry, position FROM queue_state") {
-            (after: $0.optionalInt(0).map(Int64.init), lastEntry: $0.int(1), position: $0.double(2) ?? 0)
+        let state = try database.rows("SELECT after_track_id, last_entry, position, is_cleared FROM queue_state") {
+            (
+                after: $0.optionalInt(0).map(Int64.init), lastEntry: $0.int(1), position: $0.double(2) ?? 0,
+                isCleared: $0.int(3) != 0
+            )
         }
         if let state = state.first {
             queue.after = state.after
+            queue.isCleared = state.isCleared
             queue.lastEntry = state.lastEntry
             position = state.position
         }
@@ -58,6 +70,7 @@ extension Library {
         queue.played = try entries(.played)
         queue.current = try entries(.current).first
         queue.queued = try entries(.queued)
+        queue.leftOut = Set(try database.rows("SELECT track_id FROM queue_left_out") { $0.int(0) })
         return (queue, queue.current == nil ? 0 : position)
     }
 }

@@ -27,6 +27,7 @@ import SwiftUI
 #Preview("Queue, nothing queued") { PlayerPreview(state: .playing, queue: .automatic) }
 #Preview("Queue, a missing track") { PlayerPreview(state: .missing, queue: .queued) }
 #Preview("Queue, a marked track follows") { PlayerPreview(state: .playing, queue: .marked) }
+#Preview("Queue, cleared") { PlayerPreview(state: .playing, queue: .cleared) }
 #Preview("Queue, empty library") { PlayerPreview(state: .noFile, queue: .automatic) }
 #Preview("Queue, bigger text") {
     PlayerPreview(state: .playing, queue: .queued).environment(\.textSize, TextSize(rawValue: 150)!)
@@ -36,6 +37,7 @@ import SwiftUI
 #Preview("Queue panel, a marked track follows") {
     PlayerPreview(state: .playing, queue: .marked, showsOnlyQueue: true)
 }
+#Preview("Queue panel, cleared") { PlayerPreview(state: .playing, queue: .cleared, showsOnlyQueue: true) }
 #Preview("Queue panel, last track") { PlayerPreview(state: .playing, queue: .ended, showsOnlyQueue: true) }
 #Preview("Queue panel, empty library") { PlayerPreview(state: .noFile, queue: .automatic, showsOnlyQueue: true) }
 #Preview("Queue panel, biggest text") {
@@ -65,6 +67,8 @@ struct PlayerPreview: View {
         case marked
         /// The last track of the library is playing, and none are queued.
         case ended
+        /// The queue was cleared, so nothing follows the track that is playing.
+        case cleared
     }
 
     private let state: State
@@ -126,7 +130,9 @@ struct PlayerPreview: View {
                         await list.addToQueue(Set(list.tracks.filter { $0.name == name }.map(\.id)))
                     }
                 }
-                if queue == .ended, let last = list.tracks.last { await list.play(last.id) }
+                // Choosing the last track would leave the queue as it was.
+                if queue == .ended { while list.canGoToNext { await list.goToNext() } }
+                if queue == .cleared { list.clearQueue() }
                 if queue == .marked, let marked = list.tracks.first(where: { $0.name == markedFile }),
                     let first = list.tracks.first(where: { $0.name == firstTrack })
                 {

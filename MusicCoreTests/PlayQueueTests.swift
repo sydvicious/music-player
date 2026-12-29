@@ -178,6 +178,137 @@ struct PlayQueueTests {
         #expect(played == [3])
     }
 
+    /// It plays in between, and then the queue goes on from its top.
+    @Test mutating func aTrackThatInterruptsLeavesBothSectionsAsTheyWere() {
+        queue.take(.chosen(3))
+        queue.playNext([10])
+        queue.take(.interrupting(20))
+        #expect(queue.current?.track == 20)
+        #expect(queued == [10])
+        #expect(automatic == Array(4...23))
+        #expect(played == [3])
+        goOn()
+        #expect(queue.current?.track == 10)
+        goOn()
+        #expect(queue.current?.track == 4)
+        #expect(played == [3, 20, 10])
+    }
+
+    /// One of the automatic section's own comes round again.
+    @Test mutating func aTrackOfTheAutomaticSectionThatInterruptsKeepsItsPlace() {
+        queue.take(.chosen(3))
+        queue.take(.interrupting(6))
+        #expect(automatic == Array(4...23))
+    }
+
+    @Test mutating func aTrackThatInterruptsAndIsPassedOverChangesNothing() {
+        queue.take(.chosen(3))
+        queue.playNext([10])
+        let before = queue
+        queue.pass(.interrupting(9))
+        #expect(queue == before)
+    }
+
+    /// Both sections have to be, and the automatic one starts at the top of the list.
+    @Test mutating func isEmptyOnlyWhenNothingIsLeftToPlay() {
+        #expect(!queue.isEmpty(in: list), "nothing has played, and the top of the list is next")
+        #expect(queue.isEmpty(in: []))
+        queue.take(.chosen(29))
+        #expect(!queue.isEmpty(in: list))
+        goOn()
+        #expect(queue.isEmpty(in: list))
+        queue.playNext([10])
+        #expect(!queue.isEmpty(in: list))
+    }
+
+    // MARK: Tracks that the automatic section leaves out
+
+    /// They were queued by hand as it started, and would play twice.
+    @Test mutating func startsTheAutomaticSectionWithoutTracksThatAreLeftOut() {
+        queue.startAutomatic(after: 2, leavingOut: [4, 6])
+        #expect(automatic == [3, 5] + Array(7...24))
+        #expect(queue.next(in: list) == .automatic(3))
+        #expect(queue.upcoming(in: list).map(\.track) == [3, 5] + Array(7...30))
+        queue.take(.automatic(3))
+        goOn()
+        #expect(queue.current?.track == 5)
+        goOn()
+        #expect(queue.current?.track == 7)
+    }
+
+    @Test mutating func hasNothingLeftIfAllThatFollowsIsLeftOut() {
+        queue.startAutomatic(after: 28, leavingOut: [29, 30])
+        #expect(queue.isEmpty(in: list))
+        #expect(queue.next(in: list) == nil)
+    }
+
+    /// Only for that time down the list.
+    @Test mutating func leavesNothingOutOnceTheAutomaticSectionStartsAgain() {
+        queue.startAutomatic(after: 2, leavingOut: [4])
+        queue.take(.chosen(1))
+        #expect(automatic == Array(2...21))
+        queue.startAutomatic(after: 2, leavingOut: [4])
+        // It goes on from what is playing, which is the first track.
+        queue.listChangedOrder(to: list)
+        #expect(automatic == Array(2...21))
+    }
+
+    @Test mutating func forgetsTracksThatAreLeftOutWhenTheyLeaveTheLibrary() {
+        queue.startAutomatic(after: 2, leavingOut: [4])
+        queue.keep(of: list) { $0 != 4 }
+        var other = PlayQueue()
+        other.startAutomatic(after: 2, leavingOut: [])
+        #expect(queue == other)
+    }
+
+    @Test mutating func nothingIsPlayingOnceTheLastTrackHasFinished() {
+        queue.take(.chosen(29))
+        goOn()
+        queue.finish()
+        #expect(queue.current == nil)
+        #expect(played == [29, 30])
+        #expect(queue.isEmpty(in: list))
+    }
+
+    // MARK: Clearing
+
+    /// What is playing stays, and nothing follows it.
+    @Test mutating func clearingEmptiesBothSections() {
+        queue.take(.chosen(3))
+        queue.playNext([10])
+        queue.clear()
+        #expect(queued.isEmpty)
+        #expect(automatic.isEmpty)
+        #expect(queue.isEmpty(in: list))
+        #expect(queue.next(in: list) == nil)
+        #expect(queue.upcoming(in: list).isEmpty)
+        #expect(queue.current?.track == 3)
+    }
+
+    /// The automatic section does not fill in by itself.
+    @Test mutating func staysClearedWhenTracksAreQueuedOrTheListChangesOrder() {
+        queue.take(.chosen(3))
+        queue.clear()
+        queue.listChangedOrder(to: list)
+        #expect(automatic.isEmpty)
+        queue.playNext([10])
+        #expect(queued == [10])
+        #expect(automatic.isEmpty)
+        goOn()
+        #expect(queue.current?.track == 10)
+        #expect(queue.isEmpty(in: list))
+    }
+
+    @Test mutating func fillsAgainFromATrackThatIsChosen() {
+        queue.take(.chosen(3))
+        queue.clear()
+        queue.take(.chosen(7))
+        #expect(automatic == Array(8...27))
+        queue.clear()
+        queue.startAutomatic(after: 7, leavingOut: [8])
+        #expect(automatic == Array(9...28))
+    }
+
     // MARK: Moving and removing queued tracks
 
     @Test mutating func movesQueuedTracks() {

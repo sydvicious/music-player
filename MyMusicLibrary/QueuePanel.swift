@@ -37,14 +37,31 @@ struct QueuePanel: View {
                     note("To queue tracks, drag them here, or choose Play Next or Add to Queue.")
                 }
             } header: {
-                heading("Up Next")
+                HStack {
+                    heading("Up Next")
+                    Spacer()
+                    // These are for both sections, so they are at the top of the panel.
+                    Button("Play") { Task { await list.playQueue() } }
+                        .buttonStyle(.borderless)
+                        .font(.scaled(.subheadline, textSize))
+                        .disabled(!list.canPlayQueue)
+                        .help("Plays the queue from its top, in place of whatever is playing.")
+                    Button("Clear") { list.clearQueue() }
+                        .buttonStyle(.borderless)
+                        .font(.scaled(.subheadline, textSize))
+                        .disabled(!list.canClearQueue)
+                        .help("Empties the queue. Playback stops after the track that is playing.")
+                }
             }
             Section {
                 ForEach(automatic, id: \.row) { track in
                     QueueRow(list: list, track: track, canMove: false)
                 }
                 if automatic.isEmpty {
-                    note(list.tracks.isEmpty ? "The library is empty." : "Nothing follows in the library.")
+                    note(
+                        list.tracks.isEmpty ? "The library is empty."
+                            : list.isQueueCleared ? "The queue was cleared. Double-click a track to fill it again."
+                            : "Nothing follows in the library.")
                 }
             } header: {
                 heading("Then, from the Library")
@@ -53,9 +70,8 @@ struct QueuePanel: View {
         .contextMenu(forSelectionType: Row.self) { rows in
             menu(for: rows)
         } primaryAction: { rows in
-            // A double-click, or Return.
-            guard rows.count == 1, let row = rows.first else { return }
-            play(row)
+            // A double-click, or Return, which is the same as Play Now.
+            Task { await list.playNow(queued: entries(in: rows), automatic: tracks(in: rows)) }
         }
         .onDeleteCommand { list.removeQueued(entries(in: selection)) }
         // The same as Play Next.
@@ -85,15 +101,6 @@ struct QueuePanel: View {
         Set(rows.compactMap { if case .automatic(let track) = $0 { track } else { nil } })
     }
 
-    private func play(_ row: Row) {
-        Task {
-            switch row {
-            case .queued(let entry): await list.play(queued: entry)
-            case .automatic(let track): await list.play(track)
-            }
-        }
-    }
-
     /// Rows of both sections together have only reconnecting in common.
     @ViewBuilder
     private func menu(for rows: Set<Row>) -> some View {
@@ -102,8 +109,8 @@ struct QueuePanel: View {
         // The tracks of every row, for those that are marked, since their drive
         // may only need connecting.
         let all = tracks.union(list.queued.filter { entries.contains($0.id) }.map(\.track.id))
-        if rows.count == 1, let row = rows.first {
-            Button("Play") { play(row) }
+        if !rows.isEmpty {
+            Button("Play Now") { Task { await list.playNow(queued: entries, automatic: tracks) } }
         }
         if !entries.isEmpty, tracks.isEmpty {
             Button("Move to Top") { list.moveQueuedToTop(entries) }

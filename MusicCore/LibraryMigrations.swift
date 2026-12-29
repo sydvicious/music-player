@@ -147,4 +147,15 @@ let libraryMigrations = [
     -- asked. Null until the source is next reached.
     ALTER TABLE source ADD COLUMN is_local INTEGER;
     """,
+    """
+    -- The tracks that the queue's automatic section leaves out, as `PlayQueue`
+    -- has them.
+    CREATE TABLE queue_left_out (
+      track_id INTEGER PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE
+    );
+    """,
+    """
+    -- 1 once the queue has been cleared, until its automatic section starts again.
+    ALTER TABLE queue_state ADD COLUMN is_cleared INTEGER NOT NULL DEFAULT 0;
+    """,
 ]

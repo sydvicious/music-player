@@ -132,7 +132,7 @@ struct SourceCheckTests {
         disk.cannotDownload = ["2.mp3"]
         await list.play(try id("2.mp3"))
         #expect(shown == ["1.mp3", "2.mp3 (Unavailable)", "3.mp3"])
-        #expect(current == "3.mp3")
+        #expect(current == "1.mp3", "what was playing carries on")
     }
 
     @Test func playbackSkipsUnavailableTracks() async throws {
@@ -234,8 +234,8 @@ struct SourceCheckTests {
         try await markSecondTrack()
         #expect(automatic == ["2.mp3"])
         engine.reachEnd()
-        await until { automatic.isEmpty }
-        #expect(current == "1.mp3")
+        // Nothing follows the track that ended, so nothing is playing.
+        await until { automatic.isEmpty && list.currentID == nil }
         #expect(list.problem == nil)
     }
 
@@ -283,7 +283,7 @@ struct SourceCheckTests {
         await add("Local", "1.mp3", "2.mp3", "3.mp3")
         try await markSecondTrack()
         await list.play(try id("2.mp3"))
-        #expect(current == "3.mp3")
+        #expect(current == "1.mp3", "what was playing carries on")
         #expect(list.problem == .couldNotOpen(fileName: "2.mp3", reason: "It is not music."))
     }
 
@@ -399,7 +399,7 @@ struct SourceCheckTests {
         await list.playNext([try id("2.mp3")])
         await list.playNext([try id("3.mp3")])
         let entry = try #require(list.queued.first).id
-        let playing = Task { await list.play(queued: entry) }
+        let playing = Task { await list.playNow(queued: [entry], automatic: []) }
         await until { list.mountAlert != nil && clock.sleepers == 1 }
         clock.advance(by: .seconds(30))
         await playing.value
@@ -716,7 +716,7 @@ struct SourceCheckTests {
         engine.refuses = ["2.mp3"]
         await add("Local", "1.mp3", "2.mp3", "3.mp3")
         await list.play(try id("2.mp3"))
-        #expect(current == "3.mp3")
+        #expect(current == "1.mp3", "what was playing carries on")
         #expect(shown == ["1.mp3", "2.mp3 (Unplayable)", "3.mp3"])
         #expect(try await library.tracks().map(\.problem) == [nil, .unplayable, nil])
     }

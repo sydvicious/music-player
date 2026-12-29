@@ -75,7 +75,8 @@ public final class Player {
     /// one of them from a position read after it.
     @ObservationIgnored private var seeks = 0
     @ObservationIgnored private var isDragging = false
-    @ObservationIgnored private var isAtEnd = false
+    /// True once the file has played to its end, until it is played again or closed.
+    @ObservationIgnored private(set) var isAtEnd = false
 
     public init(engine: any PlaybackEngine, volume: Double = 1) {
         self.engine = engine
@@ -115,12 +116,6 @@ public final class Player {
 
     /// Thrown by a candidate that is not to be tried. Nothing is said of it.
     public struct PassedOver: Error {
-        public init() {}
-    }
-
-    /// Thrown by a candidate so that neither it nor any after it is tried. Nothing is
-    /// said of it.
-    public struct GaveUp: Error {
         public init() {}
     }
 
@@ -174,11 +169,6 @@ public final class Player {
                 await play(file, at: url, named: candidate.name, from: index == 0 ? place : 0, paused: paused)
                 return
             case .failure(let error):
-                if error is GaveUp {
-                    isOpening = false
-                    if fileName == nil { await engine.close() }
-                    return
-                }
                 if !(error is PassedOver) {
                     let place = url?.path(percentEncoded: false) ?? candidate.name
                     log.error("Could not open \(place, privacy: .public): \(error, privacy: .public)")

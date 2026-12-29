@@ -323,27 +323,6 @@ struct PlayerTests {
         #expect(engine.seeks.isEmpty)
     }
 
-    /// The rest are not tried, and nothing is said.
-    @Test func triesNoMoreFilesOnceOneGivesUp() async {
-        engine.refuses = ["Song.flac"]
-        var tried: [Int] = []
-        await player.open(
-            [
-                Player.Candidate(song),
-                Player.Candidate(name: "Gone.mp3") { throw Player.GaveUp() },
-                Player.Candidate(other),
-            ],
-            afterProblem: true,
-            refused: { index, _, _ in
-                tried.append(index)
-                return true
-            })
-        #expect(tried == [0])
-        #expect(player.fileName == nil)
-        #expect(player.problem == nil)
-        #expect(engine.opens == 1)
-    }
-
     @Test func aFileThatIsOpenedPausedCanStillFail() async {
         await player.open([Player.Candidate(song)], at: 40, paused: true)
         engine.send(.failed(reason: "It is damaged."))

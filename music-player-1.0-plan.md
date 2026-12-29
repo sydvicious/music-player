@@ -7,7 +7,7 @@ A music player for macOS, iOS and iPadOS, and for tvOS (Apple TV) from 2.0, that
 
 # Rationale
 
-Music.app mixes Apple Music with personal files, matches tracks and uploads the rest, but it has become unreliable with Syd's library. This player is built around that library instead: his files, his tags, his playlists. Building it incrementally puts something usable in his hands from the first deliverable, and lets each one be shaped by using the one before.
+Music.app mixes Apple Music with personal files, matches tracks and uploads the rest, but it has become unreliable with Syd's library. It became unreliable in 2015, when Apple Music and iCloud Music Library were introduced. This player is built around that library instead: his files, his tags, his playlists. Building it incrementally puts something usable in his hands from the first deliverable, and lets each one be shaped by using the one before.
 
 # Phases
 
@@ -64,10 +64,14 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
     - "Play Next" puts tracks at the top of the queued-up section, and "Add to Queue" puts them at the bottom.
     - Items can be dragged from the library to the queue, which has the same effect as "Play Next".
     - When tracks are dragged to the queue and nothing is playing, playback starts.
-    - Double-clicking a track in the library plays it now, skipping whatever is playing. If the queue is completely empty, the automatic section is filled with the 20 tracks that come next in the list that was double-clicked in, taking shuffle and looping into account once those exist. If the queue has anything in it, double-clicking does not affect the queue. A double-click is an immediate interrupt: after the track plays, things return to normal.
+    - Double-clicking a track in the library plays it now, skipping whatever is playing. If the queue is completely empty, the automatic section is filled with the 20 tracks that come next in the list that was double-clicked in, taking shuffle and looping into account once those exist. If the queue has anything in it, in either section, double-clicking does not affect the queue: once the double-clicked track finishes, the top track of the queue plays, which is the top of "Up Next" if that has anything in it. That holds in a library where nothing has been played yet, too: its automatic section already has the top of the list in it. A double-click is an immediate interrupt: after the track plays, things return to normal.
     - Whatever ends a track, the answer is most of the time "play the queue", unless the user stops playback or there is nothing left: "always be playing".
-    - A context menu command, "Play Now", starts playback of the first track in the selection as if it were double-clicked, and puts the rest of the selection at the top of the queued-up section, as "Play Next" does.
-    - Double-clicking a track in the queued-up section plays it now, and the others stay. In the automatic section, playback jumps ahead to the track and carries on from there.
+    - A context menu command, "Play Now", starts playback of the first track in the selection as if it were double-clicked, and puts the rest of the selection at the top of the queued-up section, as "Play Next" does. It takes the place of "Play", for one track or several. The menu of the queue's rows has it too: the first row plays now, and the rest go to the top of the queued-up section, where rows that are queued up already move and rows of the automatic section are added. A double-click, or Return, with several tracks selected does the same as "Play Now".
+    - When "Play Now" fills a completely empty queue, the automatic section starts with the first track after the one that plays which is not in the selection, and nothing in the selection is added to it. With tracks A to F in the library and B and D selected: B plays, D goes to the queued-up section, and C, E and what follows E go to the automatic section. With looping, it loops back to the top if necessary, and could include A and B. With shuffle, shuffle everything, and exclude B and D.
+    - A Play button next to the "Clear" button stops whatever is playing and starts at the top of the queue. The big Play button at the top plays the library. With nothing playing: if tracks are selected, it invokes "Play Now" on the selection; if nothing is selected and the queue is not empty, it starts the queue at the top; otherwise it starts the library at the top, or starts a shuffle.
+    - A "Clear" button clears the queue. Playback stops when the current track finishes, and the automatic section does not fill in. This is the way to stop playback after the current track finishes.
+    - When a track finishes and nothing follows it, nothing is playing: the playback panel says so, and no longer shows the track that finished. Play then does the same as when the app is started from scratch. With the queue cleared and nothing playing, Play starts at the first track that is selected, if any, and goes on from there: it is "Play Now" on the selection.
+    - Double-clicking a track in the queued-up section plays it now, and the others stay. Double-clicking a track in the automatic section plays it now and does not affect the section: the tracks above it are still there, and the track itself comes round again when its turn comes.
     - The automatic section always shows the next 20 tracks. Playback goes on through the whole list.
     - The queue is still there after quitting: both sections, the tracks that have been played, and the current track at the point where it was left. Nothing plays until the user presses Play.
     - When the app opens, the track that was playing is selected. Pressing Play and nothing else carries that track on, and the queue fills itself from the list that is showing, once there are playlists. When the current track is finished, the app behaves as if nothing were playing or selected and the user pressed Play.
@@ -138,6 +142,7 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
 - The features come from `Initial Sketch.md`, and the design of the library from `Music Library Notes.md`.
 - Version 0.1 is released. It is a Mac app that plays one file at a time, with `AVPlayer`.
 - The release machinery is adapted from `MarkdownPreviewApp`.
+- `music-library-tools` holds Syd's work in 2026 to recover the files that Music lost and to catch it losing more: a nightly check of the disk against Music's database, and an audio-only hash of every file, which retagging does not change.
 
 # Detailed discussions
 
@@ -148,6 +153,7 @@ Each deliverable's open questions are asked, one at a time, before that delivera
 Open questions:
 
 - Which deliverable brings the first iPhone and iPad app.
+- Whether an iPhone and iPad app that plays files is worth building at all. The music has to get onto the phone somehow: copied to it, in iCloud Drive, or through something like Dropbox. Apple Music already streams one's own tracks through iTunes Match. Two things to weigh: whether iTunes Match covers FLAC files and lossless playback, which has to be checked, and whether an iOS app would earn its keep as a client for the streaming server. For that, the iPhone would have to be on a VPN, since the server is not going on the general internet. The benefits would be FLAC playback, and avoiding the demonstrated instability of the Apple Music library, which is the entire point of this project.
 - Which deliverable brings `AVAudioEngine`.
 - How the player picks an engine: by rules for format, scenario and platform, by a setting, or both.
 
@@ -297,3 +303,4 @@ Open questions:
 - `photos-go-round`: the reference for handling file system sources
 - `TODO.md`: what comes after 1.0
 - `MarkdownPreviewApp`: the reference for the release machinery
+- `music-library-tools` (`~/dev/github/sydvicious/music-library-tools`): the tools that check and recover the Apple Music library

@@ -30,6 +30,7 @@ struct QueueStorageTests {
         queue.take(.automatic(tracks[1]))
         queue.take(.automatic(tracks[2]))
         queue.addToQueue([tracks[4], tracks[0], tracks[4]])
+        queue.startAutomatic(after: tracks[2], leavingOut: [tracks[3], tracks[4]])
         return queue
     }
 
@@ -45,6 +46,15 @@ struct QueueStorageTests {
         let saved = try await Library(file: file).savedQueue()
         #expect(saved.queue == queue)
         #expect(saved.position == 12.5)
+    }
+
+    @Test func remembersThatTheQueueWasCleared() async throws {
+        var queue = queue(of: try await add())
+        queue.clear()
+        try await library.save(queue, position: 3)
+        let saved = try await Library(file: file).savedQueue()
+        #expect(saved.queue == queue)
+        #expect(saved.queue.isEmpty(in: [1, 2, 3, 4, 5]))
     }
 
     @Test func remembersOnlyTheLastQueue() async throws {

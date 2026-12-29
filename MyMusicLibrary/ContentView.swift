@@ -40,6 +40,8 @@ struct ContentView: View {
                     .focused($isListFocused)
                     .onChange(of: nowPlayingRequests) { showNowPlaying() }
                     .onChange(of: list.currentID) { followTrack() }
+                    // With nothing playing, Play plays these.
+                    .onChange(of: selection, initial: true) { list.selection = selection }
                     .onChange(of: textSize) { scroller.fitHeadings(to: textSize) }
                     // There is a new table each time.
                     .task(id: list.arrangement) { scroller.fitHeadings(to: textSize) }
@@ -170,10 +172,8 @@ struct ContentView: View {
         .font(.scaled(.body, textSize))
         .id(list.arrangement)
         .contextMenu(forSelectionType: Library.Track.ID.self) { ids in
-            if ids.count == 1, let id = ids.first {
-                Button("Play") { Task { await list.play(id) } }
-            }
             if !ids.isEmpty {
+                Button("Play Now") { Task { await list.playNow(ids) } }
                 Button("Play Next") { Task { await list.playNext(ids) } }
                 Button("Add to Queue") { Task { await list.addToQueue(ids) } }
                 // For tracks that are marked, since their drive may only need connecting.
@@ -184,9 +184,8 @@ struct ContentView: View {
                 Button("Remove from Library…") { removing = ids }
             }
         } primaryAction: { ids in
-            // A double-click, or Return.
-            guard let id = list.tracks.first(where: { ids.contains($0.id) })?.id else { return }
-            Task { await list.play(id) }
+            // A double-click, or Return, which is the same as Play Now.
+            Task { await list.playNow(ids) }
         }
         .onDeleteCommand { removing = selection }
         .alert(

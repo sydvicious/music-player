@@ -8,6 +8,11 @@
 /// When there are none left, the automatic section goes on down the list that the
 /// library shows, from wherever it had got to.
 ///
+/// A track that the user asks for plays in between, and the queue is as it was:
+/// it goes on from its top once that track has played. Only when there is nothing
+/// left in either section does the automatic one start again, from the track that
+/// was asked for.
+///
 /// It also remembers what has played, so that playback can go back through it.
 /// It knows tracks only by their IDs: the list that they are in is given each time.
 public struct PlayQueue: Equatable, Sendable {
@@ -28,13 +33,16 @@ public struct PlayQueue: Equatable, Sendable {
         /// A track that the user chose from the list, for the automatic section to
         /// go on from.
         case chosen(Library.Track.ID)
+        /// A track that the user chose to play now, in between. The queue is as it
+        /// was.
+        case interrupting(Library.Track.ID)
         /// One that has played, to go back to.
         case played(Entry)
 
         var track: Library.Track.ID {
             switch self {
             case .current(let entry), .queued(let entry), .played(let entry): entry.track
-            case .automatic(let track), .chosen(let track): track
+            case .automatic(let track), .chosen(let track), .interrupting(let track): track
             }
         }
     }
@@ -50,6 +58,12 @@ public struct PlayQueue: Equatable, Sendable {
     /// The automatic section goes on from the track after this one in the list, or
     /// from the top of the list if this is nil.
     var after: Library.Track.ID?
+    /// Tracks that the automatic section leaves out this time down the list. They
+    /// were queued by hand when it started, and would play twice.
+    var leftOut: Set<Library.Track.ID> = []
+    /// True once the queue has been cleared, until the automatic section starts
+    /// again. It has nothing in it meanwhile, and does not fill in by itself.
+    var isCleared = false
     /// The last ID that an entry was given.
     var lastEntry: Int64 = 0
 
@@ -69,6 +83,11 @@ public struct PlayQueue: Equatable, Sendable {
         queued.map(Step.queued) + following(in: list).map(Step.automatic)
     }
 
+    /// Whether there is nothing left to play in either section.
+    func isEmpty(in list: [Library.Track.ID]) -> Bool {
+        queued.isEmpty && following(in: list).isEmpty
+    }
+
     /// The first of them, but for tracks that are known not to be worth trying.
     func next(
         in list: [Library.Track.ID], passingOver isPassedOver: (Library.Track.ID) -> Bool = { _ in false }
@@ -77,9 +96,26 @@ public struct PlayQueue: Equatable, Sendable {
         return following(in: list).first { !isPassedOver($0) }.map(Step.automatic)
     }
 
-    private func following(in list: [Library.Track.ID]) -> ArraySlice<Library.Track.ID> {
-        let start = after.flatMap(list.firstIndex).map { $0 + 1 } ?? 0
-        return list[start...]
+    private func following(in list: [Library.Track.ID]) -> LazyFilterSequence<ArraySlice<Library.Track.ID>> {
+        let start = isCleared ? list.endIndex : after.flatMap(list.firstIndex).map { $0 + 1 } ?? 0
+        // Not a new list each time, which could be a whole library.
+        return list[start...].lazy.filter { [leftOut] in leftOut.isEmpty || !leftOut.contains($0) }
+    }
+
+    /// Starts the automatic section again with the tracks that follow one in the
+    /// list, but for these, which were queued by hand at the same time.
+    mutating func startAutomatic(after track: Library.Track.ID, leavingOut tracks: [Library.Track.ID]) {
+        after = track
+        leftOut = Set(tracks)
+        isCleared = false
+    }
+
+    /// Empties both sections. What is playing stays, and nothing follows it until
+    /// tracks are queued by hand, or the automatic section starts again.
+    mutating func clear() {
+        queued = []
+        leftOut = []
+        isCleared = true
     }
 
     /// Goes past a step that came up and could not be played. A track that was queued
@@ -89,7 +125,7 @@ public struct PlayQueue: Equatable, Sendable {
         switch step {
         case .queued(let entry): queued.removeAll { $0.id == entry.id }
         case .automatic(let track): after = track
-        case .current, .chosen, .played: break
+        case .current, .chosen, .interrupting, .played: break
         }
     }
 
@@ -101,8 +137,16 @@ public struct PlayQueue: Equatable, Sendable {
         case .queued(let entry):
             queued.removeAll { $0.id == entry.id }
             play(entry)
-        case .automatic(let track), .chosen(let track):
+        case .automatic(let track):
             after = track
+            play(newEntry(track))
+        case .chosen(let track):
+            // The automatic section starts again.
+            after = track
+            leftOut = []
+            isCleared = false
+            play(newEntry(track))
+        case .interrupting(let track):
             play(newEntry(track))
         case .played(let entry):
             guard let index = played.firstIndex(where: { $0.id == entry.id }) else { return }
@@ -112,6 +156,13 @@ public struct PlayQueue: Equatable, Sendable {
             // Any after it were passed over on the way back.
             played.removeSubrange(index...)
         }
+    }
+
+    /// The track that was playing has ended, and nothing follows it. Nothing is
+    /// playing now, and it is the last of what has played.
+    mutating func finish() {
+        if let current { played.append(current) }
+        current = nil
     }
 
     private mutating func play(_ entry: Entry) {
@@ -155,6 +206,7 @@ public struct PlayQueue: Equatable, Sendable {
     /// playing, or from the top if that is not in the list.
     mutating func listChangedOrder(to list: [Library.Track.ID]) {
         after = current.flatMap { list.contains($0.track) ? $0.track : nil }
+        leftOut = []
     }
 
     /// Forgets every track but those that are kept. The automatic section goes on
@@ -164,6 +216,7 @@ public struct PlayQueue: Equatable, Sendable {
         if played.contains(where: { !isKept($0.track) }) { played.removeAll { !isKept($0.track) } }
         if queued.contains(where: { !isKept($0.track) }) { queued.removeAll { !isKept($0.track) } }
         if let current, !isKept(current.track) { self.current = nil }
+        if leftOut.contains(where: { !isKept($0) }) { leftOut = leftOut.filter(isKept) }
         if let after, !isKept(after) {
             let place = list.firstIndex(of: after) ?? 0
             self.after = list[..<place].last(where: isKept)
