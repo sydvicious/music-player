@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //
 
-/// What is wrong with a track, so that playback skips it.
+/// What is wrong with a track. It is marked with this, and tried again when its
+/// turn comes in the queue.
 public enum TrackProblem: String, Sendable {
     /// Its file is gone, from a drive that is connected.
     case missing

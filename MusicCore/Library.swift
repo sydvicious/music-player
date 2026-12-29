@@ -25,6 +25,8 @@ public actor Library {
         /// What is wrong with it, if anything.
         public internal(set) var problem: TrackProblem?
         let folder: Folder
+        /// The folder or file that the user opened, which it came with.
+        let source: Int64
 
         /// What to call it: the name of its file, if it has no title.
         public var title: String { tags?.title ?? name }
@@ -42,6 +44,20 @@ public actor Library {
 
     /// Thrown when a source is no longer on a drive that is connected.
     struct SourceGone: Error {}
+
+    /// Thrown when the system was asked to connect a source's drive, and did not.
+    struct CouldNotMount: Error {
+        /// Why, as the system has it.
+        let reason: String
+    }
+
+    /// The drive of a source, which is not connected.
+    struct AbsentDrive: Equatable, Sendable {
+        let name: String
+        /// True if it is known to be on a network, so that the system can be asked
+        /// to connect it. One that was plugged in has to be plugged in again.
+        let isOnNetwork: Bool
+    }
 
     /// Where a source is now, and the permission to read it.
     private struct Root {
@@ -101,7 +117,8 @@ public actor Library {
                 areTagsOld: row.int(20) == 1,
                 problem: row.text(18).flatMap(TrackProblem.init),
                 folder: Folder(
-                    opened: row.int(16), path: path, source: isFile ? 0 : row.int(17)))
+                    opened: row.int(16), path: path, source: isFile ? 0 : row.int(17)),
+                source: row.int(17))
         }
     }
 
@@ -112,18 +129,25 @@ public actor Library {
         // A bookmark can be made only while there is access.
         let added = sources.map { Root(url: $0.url, access: FileAccess($0.url)) }
         var bookmarks: [Database.Value] = []
-        for source in sources { bookmarks.append(await bookmark(of: source.url)) }
+        var areLocal: [Bool] = []
+        for source in sources {
+            bookmarks.append(await bookmark(of: source.url))
+            areLocal.append(await disk.isLocal(source.url))
+        }
         let database = try database()
         let last = try database.rows("SELECT max(id) FROM track") { $0.int(0) }.first ?? 0
         var sourceIDs: [Int64] = []
         try database.transaction {
-            for (source, bookmark) in zip(sources, bookmarks) {
+            for (source, (bookmark, isLocal)) in zip(sources, zip(bookmarks, areLocal)) {
                 try database.run(
-                    "INSERT INTO source (kind, locator, bookmark, includes_subfolders, added_at) VALUES (?, ?, ?, ?, ?)",
+                    """
+                    INSERT INTO source (kind, locator, bookmark, includes_subfolders, added_at, is_local)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
                     [
                         .text(source.kind.rawValue), .text(source.url.path(percentEncoded: false)),
                         bookmark, .int(source.includesSubfolders ? 1 : 0),
-                        .int(Int64(Date.now.timeIntervalSince1970)),
+                        .int(Int64(Date.now.timeIntervalSince1970)), .int(isLocal ? 1 : 0),
                     ])
                 let sourceID = database.lastInsertedID
                 sourceIDs.append(sourceID)
@@ -290,35 +314,60 @@ public actor Library {
         }
     }
 
+    /// Has the system connect the drive that a source is on, if it is not
+    /// connected. The system may show a window of its own, and this waits for it.
+    func mount(_ id: Int64) async throws {
+        _ = try await root(of: id, mounting: true)
+    }
+
     /// Where a source is now.
-    func root(of id: Int64) async throws -> URL {
+    /// - Parameter mounting: True to have the system connect its drive, if that is
+    ///   not connected.
+    func root(of id: Int64, mounting: Bool = false) async throws -> URL {
         if let root = roots[id], await disk.canRead(root.url) { return root.url }
         let database = try database()
-        let found = try database.rows("SELECT locator, bookmark FROM source WHERE id = ?", [.int(id)]) {
-            (path: $0.text(0) ?? "", bookmark: $0.data(1))
+        let found = try database.rows("SELECT locator, bookmark, is_local FROM source WHERE id = ?", [.int(id)]) {
+            (path: $0.text(0) ?? "", bookmark: $0.data(1), isLocal: $0.optionalInt(2).map { $0 != 0 })
         }
         guard let source = found.first else { throw LibraryError.sourceNotFound }
         guard let bookmark = source.bookmark else { return URL(filePath: source.path) }
 
         let (url, isStale): (URL, Bool)
         do {
-            (url, isStale) = try await disk.resolve(bookmark)
+            (url, isStale) = try await disk.resolve(bookmark, mounting: mounting)
         } catch {
             log.error("Could not find \(source.path, privacy: .public): \(error, privacy: .public)")
             let isGone = [.fileNoSuchFile, .fileReadNoSuchFile].contains((error as? CocoaError)?.code)
             if isGone, await disk.isConnected(URL(filePath: source.path)) { throw SourceGone() }
+            if mounting { throw CouldNotMount(reason: reason(for: error)) }
             throw LibraryError.sourceNotFound
         }
         let root = Root(url: url, access: FileAccess(url))
         guard await disk.canRead(url) else { throw LibraryError.sourceNotFound }
         roots[id] = root
         let path = url.path(percentEncoded: false)
-        if isStale || path != source.path {
+        // While its drive is here to be asked.
+        let isLocal = await disk.isLocal(url)
+        if isStale || path != source.path || isLocal != source.isLocal {
             let bookmark = isStale ? await self.bookmark(of: url) : .blob(bookmark)
             try database.run(
-                "UPDATE source SET locator = ?, bookmark = ? WHERE id = ?", [.text(path), bookmark, .int(id)])
+                "UPDATE source SET locator = ?, bookmark = ?, is_local = ? WHERE id = ?",
+                [.text(path), bookmark, .int(isLocal ? 1 : 0), .int(id)])
         }
         return url
+    }
+
+    /// The drive that a source was last seen on, if that is not connected now.
+    func absentDrive(of id: Int64) async throws -> AbsentDrive? {
+        let found = try database().rows("SELECT locator, is_local FROM source WHERE id = ?", [.int(id)]) {
+            (path: $0.text(0) ?? "", isLocal: $0.optionalInt(1).map { $0 != 0 })
+        }
+        guard let source = found.first else { return nil }
+        let url = URL(filePath: source.path)
+        guard await !disk.isConnected(url) else { return nil }
+        let parts = url.pathComponents
+        // A drive is the folder in `/Volumes` that its path starts with.
+        return AbsentDrive(name: parts.count > 2 ? parts[2] : url.lastPathComponent, isOnNetwork: source.isLocal == false)
     }
 
     /// What is wrong with a track that could not be opened or played, or nil if

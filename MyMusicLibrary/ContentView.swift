@@ -76,6 +76,7 @@ struct ContentView: View {
             if let reason = list.problem?.reason, !reason.isEmpty { Text(reason) }
         }
         .background { LaunchQuestion(list: list) }
+        .background { ConnectDriveAlert(list: list) }
     }
 
     /// Not if the library could not be read, since it may not be empty.
@@ -175,6 +176,10 @@ struct ContentView: View {
             if !ids.isEmpty {
                 Button("Play Next") { Task { await list.playNext(ids) } }
                 Button("Add to Queue") { Task { await list.addToQueue(ids) } }
+                // For tracks that are marked, since their drive may only need connecting.
+                if list.canReconnect(ids) {
+                    Button("Reconnect") { Task { await list.reconnect(ids) } }
+                }
                 Divider()
                 Button("Remove from Library…") { removing = ids }
             }
@@ -301,6 +306,28 @@ private struct ListFinder: View {
     }
 }
 
+/// Asks whether to have the system connect a drive on a network, so that a track
+/// on it can be played. The list takes the alert away if there is no answer for a
+/// while. It is a view of its own because one view shows one alert at a time.
+private struct ConnectDriveAlert: View {
+    let list: PlaybackList
+
+    var body: some View {
+        // If something has gone wrong, this waits for that alert.
+        let alert = list.problem == nil ? list.mountAlert : nil
+        // Only its buttons answer it. Being closed says nothing, since the button
+        // that closed it says what the answer is.
+        Color.clear.alert(alert?.title ?? "", isPresented: Binding { alert != nil } set: { _ in }, presenting: alert) { alert in
+            Button("Connect") { list.answerMountAlert(connect: true) }.keyboardShortcut(.defaultAction)
+            // It counts down. A system alert shows a button's words as they change,
+            // and not those of its message.
+            Button(alert.skipWords, role: .cancel) { list.answerMountAlert(connect: false) }
+        } message: { alert in
+            Text(alert.message)
+        }
+    }
+}
+
 /// Asks at launch whether to remove the tracks that are missing or unplayable. It
 /// is a view of its own because one view shows one alert at a time.
 private struct LaunchQuestion: View {
@@ -308,7 +335,7 @@ private struct LaunchQuestion: View {
 
     var body: some View {
         // If there is another alert, this waits for it.
-        let tracks = list.problem == nil ? list.launchQuestion : nil
+        let tracks = list.problem == nil && list.mountAlert == nil ? list.launchQuestion : nil
         Color.clear.alert(
             tracks?.words ?? "",
             isPresented: Binding { tracks != nil } set: { isPresented in

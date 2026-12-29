@@ -113,9 +113,20 @@ public final class Player {
         await open([Candidate(url)])
     }
 
+    /// Thrown by a candidate that is not to be tried. Nothing is said of it.
+    public struct PassedOver: Error {
+        public init() {}
+    }
+
+    /// Thrown by a candidate so that neither it nor any after it is tried. Nothing is
+    /// said of it.
+    public struct GaveUp: Error {
+        public init() {}
+    }
+
     /// Opens the first of these files that can be opened, and plays it. The
     /// rest are ignored. If any could not be opened before it, or none can be,
-    /// the problem is the first one's.
+    /// the problem is that of the first which is worth an alert.
     ///
     /// - Parameters:
     ///   - place: Where to start in the first file, in seconds from its start, for one
@@ -124,7 +135,8 @@ public final class Player {
     ///   - afterProblem: True if a problem led to this, so that it is not followed
     ///     by another.
     ///   - refused: Called with the index of each file that could not be opened,
-    ///     and its place, if it was found.
+    ///     its place, if it was found, and why. It gives back whether that is worth
+    ///     an alert, which there is if there has been none.
     ///   - opened: Called with the index of the file that was opened, at the
     ///     moment that it takes the place of the one before it.
     public func open(
@@ -132,7 +144,7 @@ public final class Player {
         at place: TimeInterval = 0,
         paused: Bool = false,
         afterProblem: Bool = false,
-        refused: (Int, URL?) -> Void = { _, _ in },
+        refused: (Int, URL?, any Error) -> Bool = { _, _, _ in true },
         opened: (Int) -> Void = { _ in }
     ) async {
         guard !candidates.isEmpty else { return }
@@ -162,10 +174,16 @@ public final class Player {
                 await play(file, at: url, named: candidate.name, from: index == 0 ? place : 0, paused: paused)
                 return
             case .failure(let error):
-                let place = url?.path(percentEncoded: false) ?? candidate.name
-                log.error("Could not open \(place, privacy: .public): \(error, privacy: .public)")
-                refused(index, url)
-                if !hasReported {
+                if error is GaveUp {
+                    isOpening = false
+                    if fileName == nil { await engine.close() }
+                    return
+                }
+                if !(error is PassedOver) {
+                    let place = url?.path(percentEncoded: false) ?? candidate.name
+                    log.error("Could not open \(place, privacy: .public): \(error, privacy: .public)")
+                }
+                if refused(index, url, error), !hasReported {
                     hasReported = true
                     problem = .couldNotOpen(fileName: candidate.name, reason: reason(for: error))
                 }
@@ -242,9 +260,7 @@ public final class Player {
     public func togglePlayPause() async {
         switch status {
         case .playing:
-            status = .paused
-            await engine.pause()
-            await updatePosition()
+            await pause()
         case .paused:
             status = .playing
             if isAtEnd {
@@ -257,6 +273,14 @@ public final class Player {
         case .noFile, .noFilePlaying:
             break
         }
+    }
+
+    /// Pauses, if it is playing.
+    func pause() async {
+        guard status == .playing else { return }
+        status = .paused
+        await engine.pause()
+        await updatePosition()
     }
 
     /// Plays the file from its start.

@@ -224,20 +224,19 @@ struct PlaybackQueueTests {
         #expect(queued == ["B", "C"])
     }
 
-    /// It stays in the queue, with its status, in case it can be played later.
-    @Test func passesOverAQueuedTrackThatCannotBePlayed() async throws {
+    /// It came up, and that is that. It can be queued again.
+    @Test func removesAQueuedTrackThatCannotBePlayed() async throws {
         engine.refuses = ["D.mp3"]
         await list.addToQueue(try ids("D", "E"))
         await list.goToNext()
         #expect(current == "E")
         #expect(list.problem != nil)
-        #expect(queued == ["D"])
-        #expect(list.queued[0].track.problem == .unplayable)
+        #expect(queued.isEmpty)
+        #expect(list.tracks.first { $0.name == "D.mp3" }?.problem == .unplayable)
         list.dismissProblem()
         await list.goToNext()
         #expect(current == "B")
         #expect(list.problem == nil)
-        #expect(queued == ["D"])
     }
 
     /// Its drive may be back, for one, before the library has found that out.

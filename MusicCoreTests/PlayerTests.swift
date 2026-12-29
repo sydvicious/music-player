@@ -203,6 +203,9 @@ struct PlayerTests {
         let playing = PlaybackProblem.couldNotPlay(fileName: "Song.flac", reason: "The disk is gone.")
         #expect(playing.title == "“Song.flac” could not be played.")
         #expect(playing.reason == "The disk is gone.")
+        let connecting = PlaybackProblem.couldNotConnect(drive: "Plex", reason: "The server did not answer.")
+        #expect(connecting.title == "“Plex” could not be connected.")
+        #expect(connecting.reason == "The server did not answer.")
     }
 
     /// A slow file, on a network disk for example, must not take over from one
@@ -318,6 +321,27 @@ struct PlayerTests {
         #expect(player.fileName == "Other.mp3")
         #expect(player.position == 0)
         #expect(engine.seeks.isEmpty)
+    }
+
+    /// The rest are not tried, and nothing is said.
+    @Test func triesNoMoreFilesOnceOneGivesUp() async {
+        engine.refuses = ["Song.flac"]
+        var tried: [Int] = []
+        await player.open(
+            [
+                Player.Candidate(song),
+                Player.Candidate(name: "Gone.mp3") { throw Player.GaveUp() },
+                Player.Candidate(other),
+            ],
+            afterProblem: true,
+            refused: { index, _, _ in
+                tried.append(index)
+                return true
+            })
+        #expect(tried == [0])
+        #expect(player.fileName == nil)
+        #expect(player.problem == nil)
+        #expect(engine.opens == 1)
     }
 
     @Test func aFileThatIsOpenedPausedCanStillFail() async {

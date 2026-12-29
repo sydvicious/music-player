@@ -94,22 +94,30 @@ struct QueuePanel: View {
         }
     }
 
-    /// Rows of both sections together have nothing in common to do.
+    /// Rows of both sections together have only reconnecting in common.
     @ViewBuilder
     private func menu(for rows: Set<Row>) -> some View {
         let entries = entries(in: rows)
         let tracks = tracks(in: rows)
+        // The tracks of every row, for those that are marked, since their drive
+        // may only need connecting.
+        let all = tracks.union(list.queued.filter { entries.contains($0.id) }.map(\.track.id))
         if rows.count == 1, let row = rows.first {
             Button("Play") { play(row) }
         }
         if !entries.isEmpty, tracks.isEmpty {
             Button("Move to Top") { list.moveQueuedToTop(entries) }
             Button("Move to Bottom") { list.moveQueuedToBottom(entries) }
-            Divider()
-            Button("Remove from Queue") { list.removeQueued(entries) }
         } else if !tracks.isEmpty, entries.isEmpty {
             Button("Play Next") { Task { await list.playNext(tracks) } }
             Button("Add to Queue") { Task { await list.addToQueue(tracks) } }
+        }
+        if list.canReconnect(all) {
+            Button("Reconnect") { Task { await list.reconnect(all) } }
+        }
+        if !entries.isEmpty, tracks.isEmpty {
+            Divider()
+            Button("Remove from Queue") { list.removeQueued(entries) }
         }
     }
 }

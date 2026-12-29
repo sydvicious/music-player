@@ -141,4 +141,10 @@ let libraryMigrations = [
     );
     CREATE INDEX queue_state_after ON queue_state (after_track_id);
     """,
+    """
+    -- Whether it is on a drive of this device's own or one plugged into it, as
+    -- `Disk.isLocal` has it, for when the drive is not connected and cannot be
+    -- asked. Null until the source is next reached.
+    ALTER TABLE source ADD COLUMN is_local INTEGER;
+    """,
 ]

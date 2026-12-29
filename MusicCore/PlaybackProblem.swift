@@ -12,6 +12,8 @@ public enum PlaybackProblem: Equatable, Sendable {
     case couldNotPlay(fileName: String, reason: String)
     case noMusicFound
     case couldNotUseLibrary(reason: String)
+    /// The system was asked to connect a drive, and did not.
+    case couldNotConnect(drive: String, reason: String)
 
     public var title: String {
         switch self {
@@ -19,13 +21,16 @@ public enum PlaybackProblem: Equatable, Sendable {
         case .couldNotPlay(let fileName, _): "“\(fileName)” could not be played."
         case .noMusicFound: "My Music Library cannot find any valid music files."
         case .couldNotUseLibrary: "The library could not be read or changed."
+        case .couldNotConnect(let drive, _): "“\(drive)” could not be connected."
         }
     }
 
     /// Empty if the title says it all.
     public var reason: String {
         switch self {
-        case .couldNotOpen(_, let reason), .couldNotPlay(_, let reason), .couldNotUseLibrary(let reason): reason
+        case .couldNotOpen(_, let reason), .couldNotPlay(_, let reason), .couldNotUseLibrary(let reason),
+            .couldNotConnect(_, let reason):
+            reason
         case .noMusicFound: ""
         }
     }

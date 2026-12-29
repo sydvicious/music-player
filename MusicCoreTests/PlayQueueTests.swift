@@ -63,26 +63,15 @@ struct PlayQueueTests {
         #expect(queue.current?.track == 30)
     }
 
-    @Test func leavesOutTracksThatCannotBePlayed() {
-        var queue = PlayQueue()
-        queue.take(.chosen(1))
-        #expect(queue.automatic(in: list, unplayable: [2, 4]).prefix(3) == [3, 5, 6])
-        #expect(queue.upcoming(in: list, unplayable: [2, 4]).first == .automatic(3))
-    }
-
+    /// Some tracks are known not to be worth trying, and those are passed over.
     @Test mutating func knowsTheFirstThingToGoOnTo() {
         #expect(queue.next(in: list) == .automatic(1))
         queue.take(.chosen(29))
-        #expect(queue.next(in: list, unplayable: [30]) == nil)
+        #expect(queue.next(in: list) == .automatic(30))
+        #expect(queue.next(in: list, passingOver: { $0 == 30 }) == nil)
         queue.addToQueue([5, 6])
-        #expect(queue.next(in: list, unplayable: [5]) == .queued(queue.queued[1]))
-    }
-
-    /// The track that the automatic section follows may be one of them.
-    @Test func goesOnFromATrackThatCannotBePlayedAnyMore() {
-        var queue = PlayQueue()
-        queue.take(.chosen(3))
-        #expect(queue.automatic(in: list, unplayable: [3, 4]).first == 5)
+        #expect(queue.next(in: list, passingOver: { $0 == 5 }) == .queued(queue.queued[1]))
+        #expect(queue.next(in: list, passingOver: { $0 < 7 }) == .automatic(30))
     }
 
     /// The sort order of the library is the order of the automatic section.
@@ -140,14 +129,33 @@ struct PlayQueueTests {
         #expect(played == [3, 10, 11])
     }
 
-    /// A queued track that cannot be played is passed over, and stays in the queue.
-    @Test mutating func passesOverQueuedTracksThatCannotBePlayed() {
+    /// It came up, and could not be played.
+    @Test mutating func aQueuedTrackThatIsPassedOverLeavesTheQueue() {
         queue.take(.chosen(3))
         queue.playNext([10, 11])
-        let next = queue.upcoming(in: list, unplayable: [10])[0]
-        #expect(next.track == 11)
-        queue.take(next)
-        #expect(queued == [10])
+        queue.pass(.queued(queue.queued[0]))
+        #expect(queued == [11])
+        #expect(queue.current?.track == 3)
+        #expect(played.isEmpty)
+        #expect(automatic.first == 4)
+    }
+
+    @Test mutating func theAutomaticSectionGoesOnFromATrackThatIsPassedOver() {
+        queue.take(.chosen(3))
+        queue.pass(.automatic(4))
+        #expect(automatic.first == 5)
+        #expect(queue.current?.track == 3)
+        #expect(played.isEmpty)
+    }
+
+    /// The user asked for it, and the queue is as it was if it cannot be played.
+    @Test mutating func aChosenTrackThatIsPassedOverChangesNothing() throws {
+        queue.take(.chosen(3))
+        queue.playNext([10])
+        let before = queue
+        queue.pass(.chosen(9))
+        queue.pass(.current(try #require(queue.current)))
+        #expect(queue == before)
     }
 
     @Test mutating func playsAQueuedTrackNowAndKeepsTheOthers() {

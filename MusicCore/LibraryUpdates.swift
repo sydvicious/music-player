@@ -14,6 +14,8 @@ extension Library {
     struct Check {
         /// Whether any track is different now, or new.
         var isChanged = false
+        /// Whether the source was there to be looked at.
+        var isReachable = false
         /// The tracks that are new, or whose files have changed, so that their
         /// tags have to be read.
         var toRead: [Track.ID] = []
@@ -25,6 +27,8 @@ extension Library {
         let name: String
         let stamp: FileStamp?
         let problem: TrackProblem?
+        /// True if its tags have not been read, or not by this version of the app.
+        let needsTags: Bool
     }
 
     /// Every source, or only those that are on a local drive, or only the others.
@@ -56,6 +60,7 @@ extension Library {
         guard let source = found.first else { return Check() }
         var contents = FolderContents()
         var name: String?
+        var isReachable = false
         do {
             let root = try await root(of: id)
             if source.isFile {
@@ -68,12 +73,15 @@ extension Library {
                 return try makeUnavailable(id)
             }
             if contents.files.isEmpty, await !disk.isConnected(root) { return try makeUnavailable(id) }
+            isReachable = true
         } catch is SourceGone {
             // All of its files are gone with it.
         } catch LibraryError.sourceNotFound {
             return try makeUnavailable(id)
         }
-        return try update(id, to: contents, name: name)
+        var check = try update(id, to: contents, name: name)
+        check.isReachable = isReachable
+        return check
     }
 
     /// Marks the tracks of a source that cannot be reached, but for those that had
@@ -93,12 +101,15 @@ extension Library {
     private func update(_ source: Int64, to contents: FolderContents, name: String?) throws -> Check {
         let database = try database()
         let tracks = try database.rows(
-            "SELECT id, path, name, size, modified_at, problem FROM track WHERE source_id = ?", [.int(source)]
+            """
+            SELECT id, path, name, size, modified_at, problem, tags_read_at IS NULL OR tags_read_at = 0
+            FROM track WHERE source_id = ?
+            """, [.int(source)]
         ) {
             Known(
                 id: $0.int(0), path: $0.text(1) ?? "", name: $0.text(2) ?? "",
                 stamp: FileStamp(size: $0.optionalInt(3), modified: $0.double(4)),
-                problem: $0.text(5).flatMap(TrackProblem.init))
+                problem: $0.text(5).flatMap(TrackProblem.init), needsTags: $0.int(6) != 0)
         }
         var check = Check()
         var files = Dictionary(contents.files.map { ($0.path, $0) }) { one, _ in one }
@@ -112,6 +123,8 @@ extension Library {
             let problem = track.problem == .unplayable ? track.problem : nil
             let isDifferent = track.path != file.path || track.name != newName || track.problem != problem
             if isDifferent { check.isChanged = true }
+            // Its file can be reached again, and its tags could not be read without it.
+            if track.problem != nil, problem == nil, track.needsTags { check.toRead.append(track.id) }
             guard isDifferent || track.stamp != file.stamp else { return }
             changes.append((
                 "UPDATE track SET path = ?, name = ?, size = ?, modified_at = ?, problem = ? WHERE id = ?",

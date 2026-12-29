@@ -17,7 +17,13 @@ private let trace = Logger(subsystem: "com.sydpolk.MyMusicLibrary", category: "q
 /// cannot be played, and stops after the last one.
 ///
 /// A track that turns out not to be playable, or whose file is gone or cannot be
-/// reached, is marked, and skipped for as long as it is.
+/// reached, is marked. It keeps its place in the queue, and is tried when it comes
+/// up, since it may work by then. If it does not, it is passed over without a word,
+/// and leaves the queue if it was queued by hand.
+///
+/// A drive on a network that is not connected is connected only when one of its
+/// tracks has to be played, and only if the user says so in an alert. See
+/// `mountAlert`.
 @MainActor
 @Observable
 public final class PlaybackList {
@@ -72,10 +78,20 @@ public final class PlaybackList {
     /// The tracks that follow in the list, which play once none are queued by hand.
     /// These are only the next few of them.
     public var automatic: [Library.Track] {
-        queue.automatic(in: order, unplayable: unplayable).compactMap(track)
+        queue.automatic(in: order).compactMap(track)
     }
 
     public var problem: PlaybackProblem? { ownProblem ?? player.problem }
+
+    /// What to ask before a drive on a network is connected, so that a track on it
+    /// can be played. Nothing plays while this is up. With no answer in 30 seconds
+    /// it goes, as if the answer were no, for someone whose hands are busy.
+    ///
+    /// After a no, or if the drive cannot be connected, the tracks of that drive are
+    /// passed over as their turns come, until a check finds the drive connected.
+    /// After 24 hours, the next of them to come up asks again. A track that the user
+    /// chooses asks whenever its drive is not connected.
+    public private(set) var mountAlert: MountAlert?
     public var canPlayOrPause: Bool { player.canPlayOrPause || !tracks.isEmpty }
 
     /// What to ask about once everything has been checked at launch.
@@ -101,11 +117,30 @@ public final class PlaybackList {
     private var places: [Library.Track.ID: Int] = [:]
     /// The tracks that have something wrong with them.
     private var unplayable: Set<Library.Track.ID> = []
+    /// The sources that could not be reached when one of their tracks came up.
+    /// Their tracks are passed over without being looked for, until a check finds
+    /// the source again.
+    @ObservationIgnored private var away: Set<Int64> = []
+    /// Those of them that are to be tried again after 24 hours, and what waits
+    /// until then.
+    @ObservationIgnored private var waits: [Int64: Task<Void, Never>] = [:]
+    /// The sources on network drives that were passed over because this device was
+    /// on no network. Their tracks are tried as soon as it is on one.
+    @ObservationIgnored private var offline: Set<Int64> = []
+    /// Whether this device was on a network, when a track was last being opened.
+    @ObservationIgnored private var network: (opening: Int, isUp: Bool)?
+    /// What the answer to the alert is given to, and what ends the wait for it.
+    @ObservationIgnored private var asking: (answer: CheckedContinuation<MountAnswer, Never>, timeout: Task<Void, Never>)?
+    @ObservationIgnored private let clock: any Clock<Duration>
     private var ownProblem: PlaybackProblem?
     /// The steps that are on their way to being taken, since a slow drive can take a
     /// while to open a track. There are several if the user went on before it had.
     private var pending: [PlayQueue.Step] = []
     @ObservationIgnored private var openings = 0
+    /// The opening in which the user chose a track, was asked whether to connect
+    /// its drive, and it was left unconnected. Then the queue goes on, and not the
+    /// tracks that follow the chosen one in the list.
+    @ObservationIgnored private var leftChosen: Int?
     /// What is being got ready to follow the open track, or is ready already.
     @ObservationIgnored private var next: (step: PlayQueue.Step, preparing: Task<Void, Never>)?
     /// The step whose file the player was last given to go on to by itself, and
@@ -118,11 +153,16 @@ public final class PlaybackList {
     @ObservationIgnored private var isUnsaved = false
     @ObservationIgnored private var saving: Task<Void, Never>?
 
-    /// - Parameter sorting: The order to start in.
-    public init(player: Player, library: Library, sorting: TrackComparator? = nil) {
+    /// - Parameters:
+    ///   - sorting: The order to start in.
+    ///   - clock: What tells how long it has been.
+    public init(
+        player: Player, library: Library, sorting: TrackComparator? = nil, clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.player = player
         self.library = library
         self.sorting = sorting
+        self.clock = clock
         player.whenFinished = { [weak self] in await self?.playNext() }
         player.whenWentOn = { [weak self] url in
             guard let self else { return }
@@ -132,8 +172,11 @@ public final class PlaybackList {
                 return
             }
             self.handed = nil
+            passAway(before: handed.step)
             queue.take(handed.step)
             prepareNext()
+            let id = handed.step.track
+            if unplayable.contains(id) { Task { await self.mark(id, nil) } }
         }
         player.whenFailed = { [weak self] url in
             guard let self, let failed = queue.current?.track else { return {} }
@@ -159,7 +202,10 @@ public final class PlaybackList {
                 if let current = queue.current {
                     resumeAt = saved.position
                     // Without a word if it cannot be opened: the user did not ask for it.
-                    Task { await playFirst(of: [.current(current)], at: saved.position, paused: true, afterProblem: true) }
+                    Task {
+                        await playFirst(
+                            of: [.current(current)], at: saved.position, paused: true, afterProblem: true, first: .leftOpen)
+                    }
                 }
             }
             isLoaded = true
@@ -218,7 +264,7 @@ public final class PlaybackList {
                 await findFirstTrack()
                 readTagsInBackground(of: Set(new.map(\.id)))
                 // Another may have been chosen in the meantime.
-                if currentID == nil { await playFirst(of: order.map(PlayQueue.Step.chosen)) }
+                if currentID == nil { await playFirst(of: order.map(PlayQueue.Step.chosen), first: .chosen) }
             } else {
                 readTagsInBackground(of: Set(new.map(\.id)))
             }
@@ -248,15 +294,13 @@ public final class PlaybackList {
     /// of the queue goes on from it, and what was queued by hand stays.
     public func play(_ id: Library.Track.ID) async {
         guard let place = places[id] else { return }
-        // This one is tried whatever is wrong with it, since it may work by now.
-        let after = order[(place + 1)...].filter { !unplayable.contains($0) }
-        await playFirst(of: ([id] + after).map(PlayQueue.Step.chosen))
+        await playFirst(of: order[place...].map(PlayQueue.Step.chosen), first: .chosen)
     }
 
     /// Plays a track that was queued by hand now. The others stay where they are.
     public func play(queued entry: PlayQueue.Entry.ID) async {
         guard let entry = queue.queued.first(where: { $0.id == entry }) else { return }
-        await playFirst(of: [.queued(entry)])
+        await playFirst(of: [.queued(entry)], first: .chosen)
     }
 
     /// Pauses or plays. With nothing open, it plays the track that was left, or what
@@ -270,13 +314,13 @@ public final class PlaybackList {
         }
         var steps = upcoming
         var place: TimeInterval = 0
-        if let current = queue.current, !unplayable.contains(current.track) {
+        if let current = queue.current {
             steps.insert(.current(current), at: 0)
             place = resumeAt ?? 0
         }
-        // If nothing is playable, trying says why.
-        if steps.isEmpty { steps = (playable.isEmpty ? order : playable).map(PlayQueue.Step.chosen) }
-        await playFirst(of: steps, at: place)
+        guard steps.isEmpty else { return await playFirst(of: steps, at: place) }
+        // From the top, and if the first cannot be played, trying says why.
+        await playFirst(of: order.map(PlayQueue.Step.chosen), first: .chosen)
     }
 
     // MARK: Queuing by hand
@@ -296,14 +340,13 @@ public final class PlaybackList {
     }
 
     /// Plays from the top of what was queued by hand, unless a track is playing,
-    /// paused or on its way. The first is tried whatever is wrong with it, since it
-    /// may work by now.
+    /// paused or on its way.
     private func startIfNothingIsPlaying() async {
-        guard currentID == nil, pending.isEmpty, let first = queue.queued.first else {
+        guard currentID == nil, pending.isEmpty, !queue.queued.isEmpty else {
             prepareNext()
             return
         }
-        await playFirst(of: [.queued(first)] + upcoming.filter { $0 != .queued(first) })
+        await playFirst(of: upcoming)
     }
 
     /// Moves queued tracks to before the one that is at an index now, or to the
@@ -330,7 +373,7 @@ public final class PlaybackList {
 
     public var canGoToNext: Bool {
         let planned = planned
-        return planned.current != nil && planned.next(in: order, unplayable: unplayable) != nil
+        return planned.current != nil && planned.next(in: order, passingOver: isAway) != nil
     }
 
     public var canGoToPrevious: Bool { planned.current != nil }
@@ -339,7 +382,7 @@ public final class PlaybackList {
     public func goToNext() async {
         let planned = planned
         guard planned.current != nil else { return }
-        await playFirst(of: planned.upcoming(in: order, unplayable: unplayable))
+        await playFirst(of: planned.upcoming(in: order))
     }
 
     /// Plays the track from its start again, or the one that played before it if
@@ -364,9 +407,7 @@ public final class PlaybackList {
     }
 
     /// Everything that could play next, in order.
-    private var upcoming: [PlayQueue.Step] { queue.upcoming(in: order, unplayable: unplayable) }
-
-    private var playable: [Library.Track.ID] { order.filter { !unplayable.contains($0) } }
+    private var upcoming: [PlayQueue.Step] { queue.upcoming(in: order) }
 
     public func dismissProblem() {
         ownProblem = nil
@@ -447,31 +488,64 @@ public final class PlaybackList {
         await playFirst(of: upcoming)
     }
 
+    /// Why a track is to be opened.
+    private enum Occasion {
+        /// Its turn came.
+        case cameUp
+        /// The user asked for it, so it is tried whatever is known of its source, and
+        /// if it cannot be opened, there is an alert that says why.
+        case chosen
+        /// It was open when the app last quit. Nothing comes of not finding it.
+        case leftOpen
+    }
+
     /// Plays the first of these steps whose track can be opened, and takes it in
-    /// the queue. There is one alert, for the first that cannot be, and none if
-    /// there has just been a problem.
+    /// the queue. Those before it have come up and could not be played, so the queue
+    /// goes past them. There is one alert, for the first that was not known to have
+    /// anything wrong with it, and none if there has just been a problem.
     /// - Parameters:
     ///   - place: Where to start in the first of them, in seconds.
     ///   - paused: True to open the track and not play it.
+    ///   - first: Why the first of them is to be opened. The turn of the rest came.
     private func playFirst(
-        of steps: [PlayQueue.Step], at place: TimeInterval = 0, paused: Bool = false, afterProblem: Bool = false
+        of steps: [PlayQueue.Step], at place: TimeInterval = 0, paused: Bool = false, afterProblem: Bool = false,
+        first: Occasion = .cameUp
     ) async {
         guard !steps.isEmpty else { return }
+        // This is asked for now, and not what the alert is about.
+        endMountAlert(.withdrawn)
         openings += 1
         let thisOpening = openings
         // Those that were on their way are passed by, as if they had played.
         let before = pending
         pending = before + [steps[0]]
+        // Those that were tried.
         var refused: [(Library.Track.ID, URL?)] = []
         await player.open(
-            steps.map { [library] step in
+            steps.enumerated().map { index, step in
                 let id = step.track
-                return Player.Candidate(name: track(id)?.name ?? "") { try await library.url(of: id) }
+                let occasion = index == 0 ? first : .cameUp
+                return Player.Candidate(name: track(id)?.name ?? "") { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await locate(id, occasion, opening: thisOpening)
+                }
             },
             at: place, paused: paused, afterProblem: afterProblem,
-            refused: {
-                refused.append((steps[$0].track, $1))
-                if $0 + 1 < steps.count { pending = before + [steps[$0 + 1]] }
+            refused: { index, url, error in
+                let step = steps[index]
+                let wasTried = !(error is Player.PassedOver)
+                let wasChosen = index == 0 && first == .chosen
+                // It was known to have something wrong with it, so that is no news.
+                let wasMarked = unplayable.contains(step.track)
+                if wasTried { refused.append((step.track, url)) }
+                queue.pass(step)
+                if index + 1 < steps.count { pending = before + [steps[index + 1]] }
+                // The user has just said no, or did not ask for this track.
+                if let away = error as? Away {
+                    if wasChosen, away == .declined || away == .couldNotMount { leftChosen = thisOpening }
+                    return away != .declined && wasChosen
+                }
+                return wasTried && (wasChosen || !wasMarked)
             },
             opened: {
                 for step in before + [steps[$0]] { queue.take(step) }
@@ -480,6 +554,9 @@ public final class PlaybackList {
             }
         )
         if thisOpening == openings { pending = [] }
+        if leftChosen == thisOpening, thisOpening == openings {
+            await playFirst(of: upcoming, afterProblem: problem != nil)
+        }
         prepareNext()
         // It may only just have been downloaded.
         if let currentID { readTagsInBackground(of: [currentID]) }
@@ -487,11 +564,194 @@ public final class PlaybackList {
         await markRefused(refused)
     }
 
+    /// Why a track whose drive is not connected was not opened. Nothing is said of
+    /// it, unless the user chose the track and has not just said no.
+    private enum Away: LocalizedError {
+        /// The drive has to be plugged in.
+        case unplugged
+        /// This device is on no network.
+        case offline
+        /// The user would not have the drive connected, or gave no answer.
+        case declined
+        /// The system could not connect the drive.
+        case couldNotMount
+
+        var errorDescription: String? { LibraryError.sourceNotFound.errorDescription }
+    }
+
+    private enum MountAnswer {
+        case connect, leave
+        /// Something else was asked for in the meantime.
+        case withdrawn
+    }
+
+    /// Finds a track's file, for it to be opened. If its source cannot be reached,
+    /// the rest of that source's tracks are not looked for as their turns come,
+    /// until the source has been found again.
+    ///
+    /// A drive on a network is connected here, at the moment that one of its tracks
+    /// has to be played and never before, and only if the user says so.
+    /// - Parameter opening: Which call of `playFirst` this is for.
+    private func locate(_ id: Library.Track.ID, _ occasion: Occasion, opening: Int) async throws -> URL {
+        // The queue goes on, and not the tracks that follow the one that was chosen.
+        if leftChosen == opening { throw Player.GaveUp() }
+        let source = track(id)?.source
+        if occasion == .cameUp, let source {
+            if away.contains(source) { throw Player.PassedOver() }
+            if offline.contains(source), await !hasNetwork(during: opening) { throw Player.PassedOver() }
+        }
+        do {
+            let url = try await library.url(of: id)
+            if let source { found(source) }
+            return url
+        } catch LibraryError.sourceNotFound {
+            guard occasion != .leftOpen, let source else { throw LibraryError.sourceNotFound }
+            guard let drive = try? await library.absentDrive(of: source) else {
+                // Its folder is gone from a drive that is connected.
+                away.insert(source)
+                throw LibraryError.sourceNotFound
+            }
+            guard drive.isOnNetwork else {
+                away.insert(source)
+                throw Away.unplugged
+            }
+            guard await hasNetwork(during: opening) else {
+                trace.notice("Passed over \(drive.name, privacy: .public), with no network")
+                offline.insert(source)
+                throw Away.offline
+            }
+            offline.remove(source)
+            switch await askToMount(drive.name, for: id, opening: opening) {
+            case .withdrawn:
+                throw CancellationError()
+            case .leave:
+                trace.notice("Left \(drive.name, privacy: .public) unconnected")
+                leaveUnmounted(source)
+                throw Away.declined
+            case .connect:
+                break
+            }
+            do {
+                try await library.mount(source)
+            } catch {
+                log.error("Could not connect \(drive.name, privacy: .public): \(error, privacy: .public)")
+                leaveUnmounted(source)
+                throw Away.couldNotMount
+            }
+            do {
+                let url = try await library.url(of: id)
+                found(source)
+                // The rest of its tracks are marked no longer, and their tags are read.
+                Task { await self.check([source]) }
+                return url
+            } catch LibraryError.sourceNotFound {
+                leaveUnmounted(source)
+                throw Away.couldNotMount
+            }
+        }
+    }
+
+    /// A source was reached, so its tracks are tried as their turns come.
+    /// - Returns: Whether they were being passed over.
+    @discardableResult
+    private func found(_ source: Int64) -> Bool {
+        offline.remove(source)
+        waits.removeValue(forKey: source)?.cancel()
+        return away.remove(source) != nil
+    }
+
+    /// Passes over the tracks of a source whose drive was not connected when it was
+    /// time to. After 24 hours, the next of them to come up is tried again.
+    private func leaveUnmounted(_ source: Int64) {
+        away.insert(source)
+        waits[source]?.cancel()
+        waits[source] = Task { [weak self, clock] in
+            guard (try? await clock.sleep(for: .seconds(24 * 60 * 60))) != nil, let self else { return }
+            waits[source] = nil
+            away.remove(source)
+        }
+    }
+
+    /// Whether this device is on a network. That is found out once for all the
+    /// tracks that one call of `playFirst` goes through.
+    private func hasNetwork(during opening: Int) async -> Bool {
+        if let network, network.opening == opening { return network.isUp }
+        let isUp = await library.disk.hasNetwork()
+        network = (opening, isUp)
+        return isUp
+    }
+
+    /// Stops what is playing, shows the alert, and waits for its answer. With none
+    /// in 30 seconds, the answer is no.
+    private func askToMount(_ drive: String, for id: Library.Track.ID, opening: Int) async -> MountAnswer {
+        await player.pause()
+        // Something else may have been asked for in the meantime.
+        guard opening == openings else { return .withdrawn }
+        endMountAlert(.withdrawn)
+        return await withCheckedContinuation { answer in
+            mountAlert = MountAlert(drive: drive, track: track(id).map { lines(for: $0).title } ?? "")
+            asking = (answer, Task { [weak self, clock] in
+                guard let self else { return }
+                await countDown(on: clock)
+            })
+        }
+    }
+
+    /// Counts down the seconds that are left to answer the alert, and then takes it
+    /// away, as if the answer were no. This ends early if its task is canceled.
+    private func countDown<C: Clock<Duration>>(on clock: C) async {
+        let whole = mountAlert?.secondsLeft ?? 0
+        // Each second from when the alert went up, however long the rest takes.
+        let start = clock.now
+        for passed in 1...max(whole, 1) {
+            guard (try? await clock.sleep(until: start.advanced(by: .seconds(passed)), tolerance: nil)) != nil else {
+                return
+            }
+            mountAlert?.secondsLeft = whole - passed
+        }
+        endMountAlert(.leave)
+    }
+
+    /// Answers the alert: to have the system connect the drive, or to go on without
+    /// it.
+    public func answerMountAlert(connect: Bool) {
+        endMountAlert(connect ? .connect : .leave)
+    }
+
+    private func endMountAlert(_ answer: MountAnswer) {
+        guard let asking else { return }
+        self.asking = nil
+        mountAlert = nil
+        asking.timeout.cancel()
+        asking.answer.resume(returning: answer)
+    }
+
+    private func isAway(_ id: Library.Track.ID) -> Bool {
+        track(id).map { away.contains($0.source) } ?? false
+    }
+
+    /// Takes out of the queue the tracks ahead of a step whose sources cannot be
+    /// reached. The player went on to that step by itself, so they have come up.
+    private func passAway(before step: PlayQueue.Step) {
+        let ahead: ArraySlice<PlayQueue.Entry>
+        switch step {
+        case .queued(let entry):
+            guard let index = queue.queued.firstIndex(where: { $0.id == entry.id }) else { return }
+            ahead = queue.queued[..<index]
+        case .automatic:
+            ahead = queue.queued[...]
+        case .current, .chosen, .played:
+            return
+        }
+        let passed = Set(ahead.filter { isAway($0.track) }.map(\.id))
+        if !passed.isEmpty { queue.remove(passed) }
+    }
+
     /// Downloads and loads the track that follows the open one, for the engine to
     /// go straight on to. If that does not work, nothing is said until it is time to
-    /// play it.
+    /// play it. Tracks whose sources cannot be reached are not waited for.
     private func prepareNext() {
-        let following = currentID == nil ? nil : queue.next(in: order, unplayable: unplayable)
+        let following = currentID == nil ? nil : queue.next(in: order, passingOver: isAway)
         guard following != next?.step else { return }
         next?.preparing.cancel()
         guard let following, let track = track(following.track) else {
@@ -533,6 +793,36 @@ public final class PlaybackList {
         }
     }
 
+    /// Whether any of these tracks has something wrong with it, so that
+    /// reconnecting may help.
+    public func canReconnect(_ ids: Set<Library.Track.ID>) -> Bool {
+        ids.contains(where: unplayable.contains)
+    }
+
+    /// Has the system connect the drives that these tracks are on, if they are not
+    /// connected, and then checks their sources, so that the tracks which can be
+    /// reached now are marked no longer. The system may show a window of its own.
+    public func reconnect(_ ids: Set<Library.Track.ID>) async {
+        var sources: Set<Int64> = []
+        for id in ids {
+            if let source = try? await library.source(of: id) { sources.insert(source) }
+        }
+        // One alert is enough.
+        var failure: PlaybackProblem?
+        for source in sources.sorted() {
+            do {
+                try await library.mount(source)
+            } catch {
+                log.error("Could not reconnect source \(source): \(error, privacy: .public)")
+                guard failure == nil, let drive = try? await library.absentDrive(of: source) else { continue }
+                let why = (error as? Library.CouldNotMount)?.reason ?? reason(for: error)
+                failure = .couldNotConnect(drive: drive.name, reason: why)
+            }
+        }
+        await check(sources.sorted())
+        if let failure { ownProblem = failure }
+    }
+
     /// Removes every track with one of these problems.
     public func removeTracks(with problems: Set<TrackProblem>) async {
         launchQuestion = nil
@@ -546,14 +836,14 @@ public final class PlaybackList {
     /// Checks every source, and then goes on checking those on local drives every
     /// minute and the others every 10 minutes, until its task is canceled. Once
     /// everything has been checked, it asks about what is wrong.
-    public func keepUpToDate(clock: any Clock<Duration> = ContinuousClock()) async {
+    public func keepUpToDate() async {
         launchChecksLeft = 2
-        async let local: Void = keepChecking(local: true, every: .seconds(60), clock)
-        async let others: Void = keepChecking(local: false, every: .seconds(600), clock)
+        async let local: Void = keepChecking(local: true, every: .seconds(60))
+        async let others: Void = keepChecking(local: false, every: .seconds(600))
         _ = await (local, others)
     }
 
-    private func keepChecking(local: Bool, every interval: Duration, _ clock: any Clock<Duration>) async {
+    private func keepChecking(local: Bool, every interval: Duration) async {
         await checkSources(local: local)
         launchChecksLeft -= 1
         if launchChecksLeft == 0 { askAboutTroubledTracks() }
@@ -575,16 +865,16 @@ public final class PlaybackList {
 
     private func check(_ sources: [Int64]) async {
         guard !sources.isEmpty else { return }
-        await withTaskGroup(of: Library.Check?.self) { group in
+        await withTaskGroup(of: (source: Int64, check: Library.Check?).self) { group in
             var left = sources[...]
             func checkNext() {
                 guard let source = left.popFirst() else { return }
                 group.addTask { [library] in
                     do {
-                        return try await library.check(source)
+                        return (source, try await library.check(source))
                     } catch {
                         log.error("Could not check source \(source): \(error, privacy: .public)")
-                        return nil
+                        return (source, nil)
                     }
                 }
             }
@@ -595,9 +885,11 @@ public final class PlaybackList {
             var isChanged = false
             var toRead: Set<Library.Track.ID> = []
             var shown: ContinuousClock.Instant?
-            for await check in group {
+            for await (source, check) in group {
                 checkNext()
                 guard let check else { continue }
+                // Its tracks are tried again as their turns come.
+                if check.isReachable, found(source) { prepareNext() }
                 isChanged = isChanged || check.isChanged
                 toRead.formUnion(check.toRead)
                 guard isChanged || !toRead.isEmpty else { continue }
@@ -639,6 +931,29 @@ public final class PlaybackList {
         } catch {
             ownProblem = .couldNotUseLibrary(reason: reason(for: error))
         }
+    }
+}
+
+/// What to ask before the system connects a drive.
+public struct MountAlert: Equatable, Sendable {
+    /// The name of the drive.
+    public let drive: String
+    /// What the track that is to be played is called.
+    public let track: String
+    /// How long is left to answer it, before it goes as if the answer were no.
+    public var secondsLeft: Int
+
+    public init(drive: String, track: String, secondsLeft: Int = 30) {
+        self.drive = drive
+        self.track = track
+        self.secondsLeft = secondsLeft
+    }
+
+    public var title: String { "“\(drive)” is not connected." }
+    /// What the button that says no is called. It counts down.
+    public var skipWords: String { "Skip (\(secondsLeft))" }
+    public var message: String {
+        "Connect it to play “\(track)”? With no answer in 30 seconds, playback goes on without it."
     }
 }
 

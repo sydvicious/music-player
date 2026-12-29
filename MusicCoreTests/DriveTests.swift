@@ -45,16 +45,14 @@ struct DriveTests {
         #expect(list.tracks.count == 4)
     }
 
-    @Test func triesEveryTrackAndStopsAtTheEndOfTheList() async {
+    @Test func stopsAtTheEndOfTheListWhenTheDriveOfEveryTrackIsGone() async {
         engine.cannotPrepare = true
         await add("Remote", "1.mp3", "2.mp3", "3.mp3")
         await until { engine.prepared == ["2.mp3"] }
         disk.disconnected = ["Remote"]
         engine.reachEnd()
-        await until { list.tracks.allSatisfy { $0.problem == .unavailable } && list.problem != nil }
-        #expect(
-            list.problem
-                == .couldNotOpen(fileName: "2.mp3", reason: reason(for: LibraryError.sourceNotFound)))
+        await until { list.tracks.allSatisfy { $0.problem == .unavailable } }
+        #expect(list.problem == nil, "their turn came, and the drive is unplugged")
         #expect(player.status == .paused)
         #expect(current == "1.mp3")
         #expect(list.tracks.count == 3)

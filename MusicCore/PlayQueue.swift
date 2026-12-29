@@ -57,29 +57,40 @@ public struct PlayQueue: Equatable, Sendable {
 
     // MARK: What is next
 
-    /// The tracks of the automatic section that are shown.
-    func automatic(in list: [Library.Track.ID], unplayable: Set<Library.Track.ID> = []) -> [Library.Track.ID] {
-        Array(following(in: list, unplayable).prefix(Self.automaticCount))
+    /// The tracks of the automatic section that are shown. One that has something
+    /// wrong with it is in its place until it comes up, since it may work by then.
+    func automatic(in list: [Library.Track.ID]) -> [Library.Track.ID] {
+        Array(following(in: list).prefix(Self.automaticCount))
     }
 
     /// Everything that could play next, in order: what was queued by hand, and then
-    /// the rest of the list. Tracks that cannot be played are passed over.
-    func upcoming(in list: [Library.Track.ID], unplayable: Set<Library.Track.ID> = []) -> [Step] {
-        queued.filter { !unplayable.contains($0.track) }.map(Step.queued)
-            + following(in: list, unplayable).map(Step.automatic)
+    /// the rest of the list.
+    func upcoming(in list: [Library.Track.ID]) -> [Step] {
+        queued.map(Step.queued) + following(in: list).map(Step.automatic)
     }
 
-    /// The first of them.
-    func next(in list: [Library.Track.ID], unplayable: Set<Library.Track.ID> = []) -> Step? {
-        if let entry = queued.first(where: { !unplayable.contains($0.track) }) { return .queued(entry) }
-        return following(in: list, unplayable).first { _ in true }.map(Step.automatic)
+    /// The first of them, but for tracks that are known not to be worth trying.
+    func next(
+        in list: [Library.Track.ID], passingOver isPassedOver: (Library.Track.ID) -> Bool = { _ in false }
+    ) -> Step? {
+        if let entry = queued.first(where: { !isPassedOver($0.track) }) { return .queued(entry) }
+        return following(in: list).first { !isPassedOver($0) }.map(Step.automatic)
     }
 
-    private func following(
-        in list: [Library.Track.ID], _ unplayable: Set<Library.Track.ID>
-    ) -> some Sequence<Library.Track.ID> {
+    private func following(in list: [Library.Track.ID]) -> ArraySlice<Library.Track.ID> {
         let start = after.flatMap(list.firstIndex).map { $0 + 1 } ?? 0
-        return list[start...].lazy.filter { !unplayable.contains($0) }
+        return list[start...]
+    }
+
+    /// Goes past a step that came up and could not be played. A track that was queued
+    /// by hand leaves the queue, and the automatic section goes on from one of its
+    /// own. Nothing changes for a track that the user chose, or one that had its turn.
+    mutating func pass(_ step: Step) {
+        switch step {
+        case .queued(let entry): queued.removeAll { $0.id == entry.id }
+        case .automatic(let track): after = track
+        case .current, .chosen, .played: break
+        }
     }
 
     /// Makes a step the track that is playing.

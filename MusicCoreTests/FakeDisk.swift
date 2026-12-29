@@ -11,7 +11,9 @@ import Foundation
 /// says so. A drive is the folder in `/Volumes` that a path starts with.
 @MainActor
 final class FakeDisk: Disk {
-    struct NotConnected: Error {}
+    struct NotConnected: LocalizedError {
+        var errorDescription: String? { "It is not connected." }
+    }
     struct Offline: LocalizedError {
         var errorDescription: String? { "There is no connection." }
     }
@@ -28,6 +30,12 @@ final class FakeDisk: Disk {
     var cannotDownload: Set<String> = []
     /// The drives that are on a network or in the cloud.
     var isRemote: Set<String> = []
+    /// True if this device is on no network.
+    var hasNoNetwork = false
+    /// The drives that connect when the system is asked to mount them.
+    var canMount: Set<String> = []
+    /// How many times the system was asked to mount each drive.
+    private(set) var mounts: [String: Int] = [:]
     /// How many times each drive has been checked.
     private(set) var checks: [String: Int] = [:]
     private var files: [String: [MusicFile]] = [:]
@@ -80,6 +88,7 @@ final class FakeDisk: Disk {
 
     func isConnected(_ url: URL) async -> Bool { !disconnected.contains(drive(of: url)) }
     func isLocal(_ url: URL) async -> Bool { !isRemote.contains(drive(of: url)) }
+    func hasNetwork() async -> Bool { !hasNoNetwork }
 
     func canRead(_ url: URL) async -> Bool {
         let drive = drive(of: url)
@@ -96,9 +105,14 @@ final class FakeDisk: Disk {
         Data(url.path(percentEncoded: false).utf8)
     }
 
-    func resolve(_ bookmark: Data) async throws -> (url: URL, isStale: Bool) {
+    func resolve(_ bookmark: Data, mounting: Bool) async throws -> (url: URL, isStale: Bool) {
         searches += 1
         let url = URL(filePath: String(decoding: bookmark, as: UTF8.self))
+        let drive = drive(of: url)
+        if mounting, disconnected.contains(drive) {
+            mounts[drive, default: 0] += 1
+            if canMount.contains(drive) { disconnected.remove(drive) }
+        }
         guard await canRead(url) else { throw NotConnected() }
         return (url, false)
     }

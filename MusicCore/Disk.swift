@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import Network
 
 /// What the library asks of the disk. A drive can be slow to answer, so each of
 /// these can wait without holding anything else up.
@@ -25,10 +26,16 @@ public protocol Disk: Sendable {
     /// Whether this is on a drive of this device's own or one plugged into it, and
     /// not on a network or in the cloud. If there is no telling, it is.
     func isLocal(_ url: URL) async -> Bool
+    /// Whether this device is on a network of any kind, so that a drive on one
+    /// could be connected.
+    func hasNetwork() async -> Bool
     /// Makes what finds a file or folder again later, even if it has moved.
     func bookmark(for url: URL) async throws -> Data
     /// Finds what a bookmark was made for. It is stale if a new one is needed.
-    func resolve(_ bookmark: Data) async throws -> (url: URL, isStale: Bool)
+    /// - Parameter mounting: True to have the system connect the drive that it is
+    ///   on, if that is not connected. The system may show a window of its own, to
+    ///   connect or to ask for a password, and this waits for it.
+    func resolve(_ bookmark: Data, mounting: Bool) async throws -> (url: URL, isStale: Bool)
 }
 
 /// The disks of this device.
@@ -68,10 +75,10 @@ public struct SystemDisk: Disk {
     }
 
     @concurrent
-    public func resolve(_ bookmark: Data) async throws -> (url: URL, isStale: Bool) {
+    public func resolve(_ bookmark: Data, mounting: Bool) async throws -> (url: URL, isStale: Bool) {
         var isStale = false
-        let url = try URL(
-            resolvingBookmarkData: bookmark, options: resolutionOptions, bookmarkDataIsStale: &isStale)
+        let options = mounting ? resolutionOptions.subtracting([.withoutUI, .withoutMounting]) : resolutionOptions
+        let url = try URL(resolvingBookmarkData: bookmark, options: options, bookmarkDataIsStale: &isStale)
         // A bookmark goes on finding what has been thrown away.
         guard url.pathComponents.allSatisfy({ $0 != ".Trash" && $0 != ".Trashes" }) else {
             throw CocoaError(.fileNoSuchFile)
@@ -105,6 +112,13 @@ public struct SystemDisk: Disk {
         if path.contains("/Library/Mobile Documents/") || path.contains("/Library/CloudStorage/") { return false }
         let values = try? url.resourceValues(forKeys: [.volumeIsLocalKey, .isUbiquitousItemKey])
         return values?.volumeIsLocal != false && values?.isUbiquitousItem != true
+    }
+
+    @concurrent
+    public func hasNetwork() async -> Bool {
+        // The first that it tells of is how things are now.
+        for await path in NWPathMonitor() { return path.status != .unsatisfied }
+        return true
     }
 }
 

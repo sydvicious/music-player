@@ -13,6 +13,8 @@ import SwiftUI
 #Preview("Could not open") { PlayerPreview(state: .couldNotOpen) }
 #Preview("Could not play") { PlayerPreview(state: .couldNotPlay) }
 #Preview("Missing track") { PlayerPreview(state: .missing) }
+#Preview("Connect a drive?") { PlayerPreview(state: .driveAway) }
+#Preview("Connect a drive? With the queue") { PlayerPreview(state: .driveAway, queue: .automatic) }
 #Preview("Panel, no file") { PlayerPreview(state: .noFile, showsOnlyPanel: true) }
 #Preview("Panel, playing") { PlayerPreview(state: .playing, showsOnlyPanel: true) }
 #Preview("Panel, paused") { PlayerPreview(state: .paused, showsOnlyPanel: true) }
@@ -24,12 +26,16 @@ import SwiftUI
 #Preview("Queue, with tracks queued") { PlayerPreview(state: .playing, queue: .queued) }
 #Preview("Queue, nothing queued") { PlayerPreview(state: .playing, queue: .automatic) }
 #Preview("Queue, a missing track") { PlayerPreview(state: .missing, queue: .queued) }
+#Preview("Queue, a marked track follows") { PlayerPreview(state: .playing, queue: .marked) }
 #Preview("Queue, empty library") { PlayerPreview(state: .noFile, queue: .automatic) }
 #Preview("Queue, bigger text") {
     PlayerPreview(state: .playing, queue: .queued).environment(\.textSize, TextSize(rawValue: 150)!)
 }
 #Preview("Queue panel, with tracks queued") { PlayerPreview(state: .playing, queue: .queued, showsOnlyQueue: true) }
 #Preview("Queue panel, nothing queued") { PlayerPreview(state: .playing, queue: .automatic, showsOnlyQueue: true) }
+#Preview("Queue panel, a marked track follows") {
+    PlayerPreview(state: .playing, queue: .marked, showsOnlyQueue: true)
+}
 #Preview("Queue panel, last track") { PlayerPreview(state: .playing, queue: .ended, showsOnlyQueue: true) }
 #Preview("Queue panel, empty library") { PlayerPreview(state: .noFile, queue: .automatic, showsOnlyQueue: true) }
 #Preview("Queue panel, biggest text") {
@@ -41,6 +47,9 @@ import SwiftUI
 struct PlayerPreview: View {
     nonisolated enum State {
         case noFile, playing, paused, couldNotOpen, couldNotPlay, missing, buffering
+        /// A track was chosen whose drive is on a network and is not connected, so
+        /// the alert asks whether to connect it.
+        case driveAway
     }
 
     /// What the queue has in it.
@@ -51,6 +60,9 @@ struct PlayerPreview: View {
         case automatic
         /// Tracks that were queued by hand, too.
         case queued
+        /// Only the tracks that follow in the library, one of which has something
+        /// wrong with it. It keeps its place, with its mark, until it comes up.
+        case marked
         /// The last track of the library is playing, and none are queued.
         case ended
     }
@@ -74,10 +86,12 @@ struct PlayerPreview: View {
         self.showsOnlyPanel = showsOnlyPanel
         self.panelWidth = panelWidth
         self.firstTrack = firstTrack
+        let gone = state == .missing ? missingFile : queue == .marked ? markedFile : nil
         _list = SwiftUI.State(
             initialValue: PlaybackList(
-                player: Player(engine: PreviewEngine(state: state)),
-                library: Library(file: nil, disk: PreviewDisk(missing: state == .missing ? missingFile : nil), readTags: { previewTags[$0.lastPathComponent] ?? Tags() })))
+                player: Player(engine: PreviewEngine(state: state, gone: gone)),
+                library: Library(
+                    file: nil, disk: PreviewDisk(missing: gone), readTags: { previewTags[$0.lastPathComponent] ?? Tags() })))
     }
 
     var body: some View {
@@ -97,8 +111,13 @@ struct PlayerPreview: View {
                     MusicSource(file: URL(filePath: "/Music/\(firstTrack)")),
                     MusicSource(file: URL(filePath: "/Music/02 Salvation is Created.mp3")),
                     MusicSource(file: URL(filePath: "/Music/05 Sea Songs.mp3")),
-                ] + (queue == .hidden ? [] : moreTracks.map { MusicSource(file: URL(filePath: "/Music/\($0)")) }))
+                ] + (queue == .hidden ? [] : moreTracks.map { MusicSource(file: URL(filePath: "/Music/\($0)")) })
+                    + (state == .driveAway ? [MusicSource(file: URL(filePath: awayDrive + awayFile))] : []))
                 if state == .paused { await list.togglePlayPause() }
+                if state == .driveAway, let away = list.tracks.first(where: { $0.name == awayFile }) {
+                    // This waits for the alert's answer.
+                    await list.play(away.id)
+                }
                 if queue == .queued {
                     // The first is the one that is missing, in that preview. In the
                     // others, it is the one that is playing.
@@ -108,11 +127,25 @@ struct PlayerPreview: View {
                     }
                 }
                 if queue == .ended, let last = list.tracks.last { await list.play(last.id) }
+                if queue == .marked, let marked = list.tracks.first(where: { $0.name == markedFile }),
+                    let first = list.tracks.first(where: { $0.name == firstTrack })
+                {
+                    // Trying it is what marks it. Then the first track plays again,
+                    // so that the marked one follows.
+                    await list.play(marked.id)
+                    list.dismissProblem()
+                    await list.play(first.id)
+                }
             }
     }
 }
 
 private nonisolated let missingFile = "02 Salvation is Created.mp3"
+/// A drive on a network that is not connected, and a track on it.
+private nonisolated let awayDrive = "/Volumes/Plex/"
+private nonisolated let awayFile = "11 Bone And Flash.flac"
+/// The track that is marked, in the previews of one that follows in the queue.
+private nonisolated let markedFile = "09 So What.mp3"
 
 /// So that there is something to follow in the queue.
 private nonisolated let moreTracks = [
@@ -146,19 +179,23 @@ private nonisolated let previewTags = [
         format: "Apple Lossless"),
 ]
 
-/// Has every file but the missing one, and none of them is real.
+/// Has every file but the missing one and those on the drive that is not
+/// connected, and none of them is real.
 private nonisolated struct PreviewDisk: Disk {
     let missing: String?
 
-    func canRead(_ url: URL) async -> Bool { url.lastPathComponent != missing }
+    private func isAway(_ url: URL) -> Bool { url.path(percentEncoded: false).hasPrefix(awayDrive) }
+
+    func canRead(_ url: URL) async -> Bool { url.lastPathComponent != missing && !isAway(url) }
     func contents(of folder: URL, includingSubfolders: Bool) async -> FolderContents? { nil }
     func stamp(of url: URL) async -> FileStamp? { await canRead(url) ? FileStamp(size: 1, modified: 0) : nil }
-    func isConnected(_ url: URL) async -> Bool { true }
-    func isLocal(_ url: URL) async -> Bool { true }
+    func isConnected(_ url: URL) async -> Bool { !isAway(url) }
+    func isLocal(_ url: URL) async -> Bool { !isAway(url) }
+    func hasNetwork() async -> Bool { true }
     func isDownloaded(_ url: URL) async -> Bool { true }
     func download(_ url: URL) async throws -> URL { url }
     func bookmark(for url: URL) async throws -> Data { Data() }
-    func resolve(_ bookmark: Data) async throws -> (url: URL, isStale: Bool) { throw CancellationError() }
+    func resolve(_ bookmark: Data, mounting: Bool) async throws -> (url: URL, isStale: Bool) { throw CancellationError() }
 }
 
 /// Makes no sound, and needs no file. It stays 31 seconds into a file that is
@@ -169,11 +206,11 @@ private nonisolated struct PreviewEngine: PlaybackEngine {
     }
 
     let state: PlayerPreview.State
+    /// The name of the file that is not there, if any.
+    let gone: String?
 
     func open(_ url: URL) async throws -> PlayableFile {
-        guard state != .couldNotOpen, state != .missing || url.lastPathComponent != missingFile else {
-            throw CannotOpen()
-        }
+        guard state != .couldNotOpen, url.lastPathComponent != gone else { throw CannotOpen() }
         let (events, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
         if state == .couldNotPlay {
             continuation.yield(.failed(reason: "The disk that it is on was disconnected."))

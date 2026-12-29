@@ -64,10 +64,27 @@ Music.app mixes Apple Music with personal files, matches tracks and uploads the 
     - "Play Next" puts tracks at the top of the queued-up section, and "Add to Queue" puts them at the bottom.
     - Items can be dragged from the library to the queue, which has the same effect as "Play Next".
     - When tracks are dragged to the queue and nothing is playing, playback starts.
-    - Double-clicking a track in the library plays it now, and fills the automatic section with the tracks after it in the list. The tracks queued up by hand stay, and play before the automatic section.
+    - Double-clicking a track in the library plays it now, skipping whatever is playing. If the queue is completely empty, the automatic section is filled with the 20 tracks that come next in the list that was double-clicked in, taking shuffle and looping into account once those exist. If the queue has anything in it, double-clicking does not affect the queue. A double-click is an immediate interrupt: after the track plays, things return to normal.
+    - Whatever ends a track, the answer is most of the time "play the queue", unless the user stops playback or there is nothing left: "always be playing".
+    - A context menu command, "Play Now", starts playback of the first track in the selection as if it were double-clicked, and puts the rest of the selection at the top of the queued-up section, as "Play Next" does.
     - Double-clicking a track in the queued-up section plays it now, and the others stay. In the automatic section, playback jumps ahead to the track and carries on from there.
     - The automatic section always shows the next 20 tracks. Playback goes on through the whole list.
     - The queue is still there after quitting: both sections, the tracks that have been played, and the current track at the point where it was left. Nothing plays until the user presses Play.
+    - When the app opens, the track that was playing is selected. Pressing Play and nothing else carries that track on, and the queue fills itself from the list that is showing, once there are playlists. When the current track is finished, the app behaves as if nothing were playing or selected and the user pressed Play.
+    - When a track in the queue comes up, check whether it is available now, whether it was marked "Unavailable", "Missing" or "Unplayable". If it is, play it. If not, remove it from the queue and go on to the next track. This covers both sections. In the automatic section there is nothing to remove, so a track that is still unavailable is passed over.
+    - The automatic section shows marked tracks in their place, with their mark, as the queued-up section does. A row goes when its track comes up and still cannot be played.
+    - A source that is not mounted is mounted only when one of its tracks actually has to be played, never ahead of time. A track that is playing is not interrupted, even if playback would go on, because what is on screen would not go with what is heard.
+      - "Skip" means remove from the queue and go on to the next track.
+      - If there is no network, skip everything that needs one.
+      - If the source is on a drive that is unplugged, which the OS cannot mount, there is no alert. Skip its tracks until the background check finds the drive plugged in again.
+      - Otherwise, ask the user whether to try the mount. This alert times out after 30 seconds, for someone whose hands are busy and who just wants music going. It stays the system's alert, and its Skip button counts down the seconds that are left in its words, as in "Skip (23)".
+      - If the user says no, or the alert times out, that counts as a failed mount, and music goes on from the next track that can play.
+      - If the user says yes, attempt the mount through the OS.
+      - After a failed mount, skip tracks from that source, and only that source, until the background check already in place finds it mounted. Tracks from mounted sources play as usual. Ask again after 24 hours, or after the app is launched again.
+      - Pressing Next is the same as the current track finishing: playback of the current track stops, the 24 hours are honored, and the alert is shown if it has not been, just as if the next track had come up in the queue.
+      - A track that the user asks for, such as with a double-click, gets the same alert, even inside the 24 hours, which are for tracks that come up through the queue. A track that is playing stops while the alert is up, as with Next. After Skip, a timeout or a failed mount, the queue goes on from its top, whether the track was double-clicked in the queue or in the library.
+    - A track selected in the library or the queue has a context menu command, "Reconnect", that tries its mount again. It appears only on a track that is marked "Unavailable", "Missing" or "Unplayable". It asks macOS to mount the drive if it is not connected, and then checks its tracks. macOS may show its own window, to connect or to ask for a password. If the drive cannot be connected, an alert says so, with the reason macOS gives.
+    - If that check finds that the track's drive is connected again, read the metadata of the tracks on it that still need it.
   - Shuffle; loop a track.
   - AirPlay 2.
 - *4. Browsing* — Find music by album and artist, and see album art.
