@@ -20,6 +20,7 @@
 - (macOS) A drive on a network that is not connected is connected only when one of its tracks has to be played, and only if you say so. An alert asks, and what was playing stops while it is up. With no answer in 30 seconds it goes away, as if the answer were Skip, and the queue goes on with the next track that can be played. The Skip button counts the seconds down. After Skip, or if the drive cannot be connected, the drive's tracks are passed over as their turns come, until the drive is found connected. The alert asks again after 24 hours, after the app is launched again, or when you choose one of the drive's tracks yourself. Without a network there is no alert, and nor is there for a drive that has to be plugged in.
 - (macOS) Reconnect, in the menu that a right-click on a marked track opens, in the library and in the queue. It asks macOS to connect the track's drive, which may show a window of its own, and then checks the drive's tracks. If the drive cannot be connected, an alert says why.
 - (macOS) When a drive is connected again, the tags of its tracks that could not be read while it was away are read.
+- (macOS) Fixed: Space did nothing while the track list had the keyboard, as it does after rows are selected in it. It plays and pauses there too now.
 - (macOS) The queue is remembered. At launch it is as it was left, with the track that was playing paused at the same place. How the library is sorted is remembered too.
 - A library that this version has opened cannot be opened by 0.2 or older.
 

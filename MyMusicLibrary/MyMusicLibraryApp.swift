@@ -114,6 +114,9 @@ private struct ControlsMenu: Commands {
 
 /// Lets Space and the arrow keys do their usual work in an alert and while the user
 /// types. Otherwise the menu would take them first, and Space would pause the music.
+///
+/// At any other time, Space goes to the menu before anything else, so that it plays
+/// and pauses whatever has the keyboard. A list would take it, and do nothing.
 private func keepKeysForTyping() {
     guard keyMonitor == nil else { return }
     let keys: Set<UInt16> = [49, 123, 124, 125, 126]
@@ -125,7 +128,14 @@ private func keepKeysForTyping() {
             if window.firstResponder is NSControl { window.sendEvent(event) }
             return nil
         }
-        guard window is NSPanel || window.firstResponder is NSText else { return event }
+        guard window is NSPanel || window.firstResponder is NSText else {
+            // A list that has the keyboard takes Space before the menu does, and does
+            // nothing with it. So the menu gets it first.
+            guard event.keyCode == 49, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else {
+                return event
+            }
+            return NSApp.mainMenu?.performKeyEquivalent(with: event) == true ? nil : event
+        }
         window.sendEvent(event)
         return nil
     }
